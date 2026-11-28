@@ -89,6 +89,8 @@ public struct FolderNode: Codable, Sendable, Equatable {
     public var coverId: String?
     /// Size on disk of the folder's own photos and videos (not its subfolders'), with their Live Photo movies.
     public var bytes: Int64 = 0
+    /// How many of `count` are videos (the rest are photos, Live Photos included).
+    public var videos: Int = 0
 }
 
 /// Changes since a sequence number: upserted and deleted assets and albums; the folder, people and
@@ -268,6 +270,9 @@ public final class CatalogService: Sendable {
                      WHERE f.folderId = fo.id AND a.missingSince IS NULL AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id)) AS count,
                    (SELECT a.id FROM file f JOIN asset a ON a.id = f.assetId
                      WHERE f.folderId = fo.id AND a.missingSince IS NULL AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id) ORDER BY a.takenAt DESC LIMIT 1) AS coverId,
+                   (SELECT COUNT(DISTINCT f.assetId) FROM file f JOIN asset a ON a.id = f.assetId
+                     WHERE f.folderId = fo.id AND a.kind = 'video' AND a.missingSince IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id)) AS videos,
                    (SELECT COALESCE(SUM(f.size), 0) FROM file f JOIN asset a ON a.id = f.assetId
                      WHERE f.folderId = fo.id AND a.missingSince IS NULL AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id))
                    + (SELECT COALESCE(SUM(m.size), 0) FROM motion m WHERE m.assetId IN
@@ -276,7 +281,7 @@ public final class CatalogService: Sendable {
             FROM folder fo ORDER BY fo.root, fo.relPath
             """)
         return rows.map { FolderNode(id: $0["id"], root: $0["root"], parentId: $0["parentId"], name: $0["name"], relPath: $0["relPath"],
-                                     count: $0["count"], coverId: $0["coverId"], bytes: $0["bytes"]) }
+                                     count: $0["count"], coverId: $0["coverId"], bytes: $0["bytes"], videos: $0["videos"]) }
     }
 
     public func asset(id: String) throws -> AssetDetail? {

@@ -93,12 +93,19 @@
 		return n;
 	}
 	const folderBytes = $derived(folder ? totalBytes(folder) : undefined);
+	/** Videos, subfolders included. */
+	function totalVideos(f: FolderNode): number {
+		return (f.videos ?? 0) + (childrenOf.get(f.id) ?? []).reduce((n, c) => n + totalVideos(c), 0);
+	}
+	const folderVideos = $derived(folder ? totalVideos(folder) : 0);
 	/** This folder's download, or the parent folder download that includes it. */
 	const pin = $derived(folder ? pins.folderPin(folder) : undefined);
 	const ownPin = $derived(!!folder && pin?.albumId === folderPinId(folder));
 	const subtitle = $derived.by(() => {
 		if (!folder) return undefined;
-		let s = `${totalPhotos.toLocaleString()} photo${totalPhotos === 1 ? '' : 's'}`;
+		const n = (k: number, one: string) => `${k.toLocaleString()} ${one}${k === 1 ? '' : 's'}`;
+		const stills = totalPhotos - folderVideos;
+		let s = !folderVideos ? n(totalPhotos, 'photo') : !stills ? n(folderVideos, 'video') : `${n(stills, 'photo')}, ${n(folderVideos, 'video')}`;
 		if (folderBytes) s += ` · ${formatBytes(folderBytes)}`;
 		if (pin && ownPin) s += ` · ${pinStatus(pin, net.online)}`;
 		// Covered by a parent folder's download: its size and progress are the parent's.

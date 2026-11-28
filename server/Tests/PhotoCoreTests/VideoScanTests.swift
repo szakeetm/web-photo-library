@@ -43,6 +43,8 @@ import GRDB
         #expect(a.width == 1280 && a.height == 720)
         #expect(a.probeVersion == Asset.currentProbeVersion)
         #expect(a.iso == nil && a.aperture == nil && a.lens == nil)
+        let folder = try #require(try CatalogService(db: db, settings: SettingsStore(db: db)).folderTree().first { $0.relPath == "a" })
+        #expect(folder.count == 1 && folder.videos == 1)
         // A second scan neither rehashes nor re-adds it.
         let again = try await scan(s)
         #expect(again.unchanged == 1 && again.added == 0 && again.updated == 0)
@@ -69,6 +71,7 @@ import GRDB
         // The folder's size counts the clip too.
         let folder = try #require(try CatalogService(db: db, settings: SettingsStore(db: db)).folderTree().first { $0.relPath == "a" })
         #expect(folder.bytes == (stillBytes ?? 0) + (clipBytes ?? 0))
+        #expect(folder.count == 1 && folder.videos == 0) // a Live Photo is a photo
         // Unchanged on rescan.
         let again = try await scan(s)
         #expect(again.liveMotion == 0 && again.unchanged == 1 && again.removed == 0)

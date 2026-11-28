@@ -344,6 +344,10 @@ public final class AppDatabase: Sendable {
             // Folders now carry their size: a change makes every device's next sync fetch the folder list.
             try ChangeLog.record(db, entity: "folder", id: "sizes", op: "upsert")
         }
+        m.registerMigration("v23-folder-videos") { db in
+            // Folders now count their videos apart: every device's next sync fetches the folder list.
+            try ChangeLog.record(db, entity: "folder", id: "videos", op: "upsert")
+        }
         return m
     }
 }
