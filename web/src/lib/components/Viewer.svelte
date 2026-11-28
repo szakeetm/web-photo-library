@@ -1112,7 +1112,7 @@
 					{/if}
 					{#if fileBytes != null}
 						<dt>File size</dt>
-						<dd>{formatBytes(fileBytes)}</dd>
+						<dd class="muted">{formatBytes(fileBytes)}</dd>
 					{/if}
 				{:else}
 					<dt>Size</dt>
@@ -1120,7 +1120,9 @@
 					{#if detail?.size != null}
 						<dt>File size</dt>
 						<dd>
-							{formatBytes(detail.size)}{#if detail.motionSize != null}&nbsp;photo + {formatBytes(detail.motionSize)}&nbsp;Live Photo movie{/if}
+							<span class="muted"
+								>{formatBytes(detail.size)}{#if detail.motionSize != null}&nbsp;photo + {formatBytes(detail.motionSize)}&nbsp;Live Photo movie{/if}</span
+							>
 						</dd>
 					{/if}
 				{/if}

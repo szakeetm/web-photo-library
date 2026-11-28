@@ -10,6 +10,7 @@
 	import PhotoBrowser from './PhotoBrowser.svelte';
 	import DownloadBar from './DownloadBar.svelte';
 	import { net } from '#lib/net.svelte.ts';
+	import { formatBytes } from '#lib/video.ts';
 	import FoldersToAlbumsDialog from './FoldersToAlbumsDialog.svelte';
 	import { confirmDownload, folderAssetIds, folderPinId, pins, pinStatus, pinProgress } from '#lib/pins.svelte.ts';
 
@@ -84,12 +85,21 @@
 	});
 	const title = $derived(trail.length ? trail[trail.length - 1].name : rootTitle);
 	const totalPhotos = $derived(folder ? total(folder) : 0);
+	/** Size on disk, subfolders included (unknown from a server that doesn't send it). */
+	function totalBytes(f: FolderNode): number | undefined {
+		if (f.bytes == null) return undefined;
+		let n = f.bytes;
+		for (const c of childrenOf.get(f.id) ?? []) n += totalBytes(c) ?? 0;
+		return n;
+	}
+	const folderBytes = $derived(folder ? totalBytes(folder) : undefined);
 	/** This folder's download, or the parent folder download that includes it. */
 	const pin = $derived(folder ? pins.folderPin(folder) : undefined);
 	const ownPin = $derived(!!folder && pin?.albumId === folderPinId(folder));
 	const subtitle = $derived.by(() => {
 		if (!folder) return undefined;
 		let s = `${totalPhotos.toLocaleString()} photo${totalPhotos === 1 ? '' : 's'}`;
+		if (folderBytes) s += ` · ${formatBytes(folderBytes)}`;
 		if (pin && ownPin) s += ` · ${pinStatus(pin, net.online)}`;
 		// Covered by a parent folder's download: its size and progress are the parent's.
 		else if (pin) s += pin.state === 'done' ? ` · Downloaded with “${pin.title}”` : ` · Downloading with “${pin.title}”`;

@@ -66,6 +66,9 @@ import GRDB
         let stillBytes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("a/IMG_1.jpg").path)[.size] as? Int64
         let clipBytes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("a/IMG_1.MP4").path)[.size] as? Int64
         #expect(d.size == stillBytes && d.motionSize == clipBytes && (d.motionSize ?? 0) > 0)
+        // The folder's size counts the clip too.
+        let folder = try #require(try CatalogService(db: db, settings: SettingsStore(db: db)).folderTree().first { $0.relPath == "a" })
+        #expect(folder.bytes == (stillBytes ?? 0) + (clipBytes ?? 0))
         // Unchanged on rescan.
         let again = try await scan(s)
         #expect(again.liveMotion == 0 && again.unchanged == 1 && again.removed == 0)

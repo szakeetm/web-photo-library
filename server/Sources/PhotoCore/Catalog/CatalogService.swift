@@ -87,6 +87,8 @@ public struct FolderNode: Codable, Sendable, Equatable {
     public var relPath: String
     public var count: Int
     public var coverId: String?
+    /// Size on disk of the folder's own photos and videos (not its subfolders'), with their Live Photo movies.
+    public var bytes: Int64 = 0
 }
 
 /// Changes since a sequence number: upserted and deleted assets and albums; the folder, people and
@@ -265,11 +267,16 @@ public final class CatalogService: Sendable {
                    (SELECT COUNT(DISTINCT f.assetId) FROM file f JOIN asset a ON a.id = f.assetId
                      WHERE f.folderId = fo.id AND a.missingSince IS NULL AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id)) AS count,
                    (SELECT a.id FROM file f JOIN asset a ON a.id = f.assetId
-                     WHERE f.folderId = fo.id AND a.missingSince IS NULL AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id) ORDER BY a.takenAt DESC LIMIT 1) AS coverId
+                     WHERE f.folderId = fo.id AND a.missingSince IS NULL AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id) ORDER BY a.takenAt DESC LIMIT 1) AS coverId,
+                   (SELECT COALESCE(SUM(f.size), 0) FROM file f JOIN asset a ON a.id = f.assetId
+                     WHERE f.folderId = fo.id AND a.missingSince IS NULL AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id))
+                   + (SELECT COALESCE(SUM(m.size), 0) FROM motion m WHERE m.assetId IN
+                       (SELECT f.assetId FROM file f JOIN asset a ON a.id = f.assetId
+                         WHERE f.folderId = fo.id AND a.missingSince IS NULL AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id))) AS bytes
             FROM folder fo ORDER BY fo.root, fo.relPath
             """)
         return rows.map { FolderNode(id: $0["id"], root: $0["root"], parentId: $0["parentId"], name: $0["name"], relPath: $0["relPath"],
-                                     count: $0["count"], coverId: $0["coverId"]) }
+                                     count: $0["count"], coverId: $0["coverId"], bytes: $0["bytes"]) }
     }
 
     public func asset(id: String) throws -> AssetDetail? {

@@ -210,6 +210,8 @@ export interface FolderNode {
 	relPath: string;
 	count: number;
 	coverId: string | null;
+	/** Size on disk of the folder's own photos and videos (not its subfolders'), with their Live Photo movies. */
+	bytes?: number;
 }
 
 export interface CatalogAlbum {
