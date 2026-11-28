@@ -7,12 +7,13 @@
 	import DeviceStorage from '#lib/components/DeviceStorage.svelte';
 	import RemotePicker from '#lib/components/RemotePicker.svelte';
 	import { deleteFlow } from '#lib/deleteFlow.svelte.ts';
+	import { livePrefetch, connectionKind, type LivePrefetch } from '#lib/livePrefetch.svelte.ts';
 	import RestoreSheet from '#lib/components/RestoreSheet.svelte';
 	import TakeoutImportSheet from '#lib/components/TakeoutImportSheet.svelte';
 	import { net } from '#lib/net.svelte.ts';
 	import { applyUpdate } from '#lib/sw.ts';
 	import { isIOS } from '#lib/download.ts';
-	import { isFirefox } from '#lib/platform.ts';
+	import { browserName, isFirefox } from '#lib/platform.ts';
 	import { isoDateTime } from '#lib/dates.ts';
 
 	let settings = $state<Settings | null>(null);
@@ -727,6 +728,30 @@
 				<input type="checkbox" checked={!deleteFlow.skip} onchange={(e) => deleteFlow.setSkip(!(e.target as HTMLInputElement).checked)} />
 				<span>On</span>
 			</label>
+		</div>
+	</section>
+
+	<section>
+		<h3>Live Photos</h3>
+		<div class="row">
+			<div class="label">
+				<div>Load motion in advance</div>
+				<div class="muted small">
+					Download a Live Photo's motion as soon as the photo is open, so holding it plays at once. Otherwise it loads
+					the first time the photo is held. Loaded motion is kept in this device's storage.
+				</div>
+				{#if livePrefetch.mode === 'wifi' && !app.local && connectionKind() === null}
+					<div class="muted small">
+						{browserName} can't tell Wi-Fi from mobile data, so Wi-Fi only counts as on Wi-Fi on a computer and as mobile
+						data on a phone or tablet.
+					</div>
+				{/if}
+			</div>
+			<select value={livePrefetch.mode} onchange={(e) => livePrefetch.set((e.target as HTMLSelectElement).value as LivePrefetch)}>
+				<option value="always">Always</option>
+				<option value="wifi">Wi-Fi only</option>
+				<option value="never">Never</option>
+			</select>
 		</div>
 	</section>
 

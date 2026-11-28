@@ -112,7 +112,7 @@
 	{/if}
 </div>
 <p class="hint muted">
-	Photos you look at (and Live Photo clips you play) are kept here so they open instantly and work offline; the oldest are removed when the limit is
+	Photos you look at (and Live Photo motion you play or load in advance) are kept here so they open instantly and work offline; the oldest are removed when the limit is
 	reached. Downloaded albums and folders are always kept (thumbnails and previews, not full resolution; a folder
 	includes its subfolders). Download one from its ⋯ menu.
 </p>
