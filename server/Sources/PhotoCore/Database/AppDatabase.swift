@@ -340,6 +340,10 @@ public final class AppDatabase: Sendable {
                 ALTER TABLE asset ADD COLUMN archivedUserSet BOOLEAN NOT NULL DEFAULT 0;
                 """)
         }
+        m.registerMigration("v22-folder-bytes") { db in
+            // Folders now carry their size: a change makes every device's next sync fetch the folder list.
+            try ChangeLog.record(db, entity: "folder", id: "sizes", op: "upsert")
+        }
         return m
     }
 }
