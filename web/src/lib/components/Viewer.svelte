@@ -1117,6 +1117,12 @@
 				{:else}
 					<dt>Size</dt>
 					<dd>{asset.w} × {asset.h} <span class="muted">({((asset.w * asset.h) / 1e6).toFixed(1)} MP)</span></dd>
+					{#if detail?.size != null}
+						<dt>File size</dt>
+						<dd>
+							{formatBytes(detail.size)}{#if detail.motionSize != null}&nbsp;photo + {formatBytes(detail.motionSize)}&nbsp;Live Photo movie{/if}
+						</dd>
+					{/if}
 				{/if}
 				{#if asset.ev > 0}
 					<dt>Edited</dt>

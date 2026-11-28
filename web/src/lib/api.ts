@@ -308,6 +308,10 @@ export interface AssetDetail {
 	place: CatalogPlace | null;
 	/** Text recognised in the photo. */
 	text?: string | null;
+	/** The original file's size in bytes (from servers that send it). */
+	size?: number | null;
+	/** A Live Photo's motion clip (the original MOV) in bytes. */
+	motionSize?: number | null;
 }
 
 export interface Settings {

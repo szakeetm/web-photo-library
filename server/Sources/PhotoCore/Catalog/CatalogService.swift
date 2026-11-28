@@ -115,6 +115,10 @@ public struct AssetDetail: Codable, Sendable {
     public var place: CatalogPlace? = nil
     /// Text recognised in the photo.
     public var text: String? = nil
+    /// The original file's size in bytes (the first copy's).
+    public var size: Int64? = nil
+    /// A Live Photo's motion clip (the original MOV) in bytes.
+    public var motionSize: Int64? = nil
 }
 
 public final class CatalogService: Sendable {
@@ -275,8 +279,10 @@ public final class CatalogService: Sendable {
             let faces = try Row.fetchAll(d, sql: "SELECT id, assetId, personId, x, y, w, h FROM face WHERE assetId = ? ORDER BY x",
                                          arguments: [id]).map(FaceService.info)
             let place = try a.placeId.flatMap { pid in try PlaceService.catalogPlaces(d).first { $0.id == pid } }
+            let size = try Int64.fetchOne(d, sql: "SELECT size FROM file WHERE assetId = ? ORDER BY root, relPath LIMIT 1", arguments: [id])
+            let motionSize = try Int64.fetchOne(d, sql: "SELECT size FROM motion WHERE assetId = ?", arguments: [id])
             return AssetDetail(asset: a, files: files, faces: faces, place: place,
-                               text: try TextService.text(d, assetId: id))
+                               text: try TextService.text(d, assetId: id), size: size, motionSize: motionSize)
         }
     }
 

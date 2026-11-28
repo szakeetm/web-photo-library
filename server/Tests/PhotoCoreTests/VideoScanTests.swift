@@ -61,6 +61,11 @@ import GRDB
         #expect(m.count == 1)
         #expect(m.first?.relPath == "a/IMG_1.MP4" && m.first?.assetId == all.first?.id && m.first?.codec == "h264")
         #expect(try read(db) { try FileRow.fetchCount($0) } == 1)
+        // The info pane's sizes: the still and the clip.
+        let d = try #require(try CatalogService(db: db, settings: SettingsStore(db: db)).asset(id: all[0].id))
+        let stillBytes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("a/IMG_1.jpg").path)[.size] as? Int64
+        let clipBytes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("a/IMG_1.MP4").path)[.size] as? Int64
+        #expect(d.size == stillBytes && d.motionSize == clipBytes && (d.motionSize ?? 0) > 0)
         // Unchanged on rescan.
         let again = try await scan(s)
         #expect(again.liveMotion == 0 && again.unchanged == 1 && again.removed == 0)
