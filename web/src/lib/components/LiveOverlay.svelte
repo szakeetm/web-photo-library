@@ -4,9 +4,9 @@
 	// pressing the badge) plays it too. The clip is always the unedited original (owner's decision), laid
 	// out with `object-fit: contain` in the frame's box like the still.
 	//
-	// Loading is on demand by default on mobile data: the clip is fetched when the user first holds the photo
-	// (or hovers/presses the badge), or, when Settings › This device › Live Photos allows prefetching
-	// (always / Wi-Fi only), half a second after the photo is shown. It is then kept in the device cache (imageCache: same size limit and
+	// Loading is on demand by default, to save data: the clip is fetched when the user first holds the photo
+	// (or hovers/presses the badge), or, with Settings › This device › Live Photos › Load motion in advance
+	// on, half a second after the photo is shown. It is then kept in the device cache (imageCache: same size limit and
 	// eviction as previews). A cached clip is loaded from there as soon as the slide is current, so it
 	// plays at once, offline too. A download in progress is aborted when the slide stops being current. It is fetched whole and played from a
 	// blob URL, so "ready" is certain (iOS often won't preload a <video>). While it loads, the badge's
@@ -69,7 +69,7 @@
 			.catch(() => {});
 		// Prefetch (Settings › This device): download the clip once the photo has been shown for a moment,
 		// so swiping quickly past photos starts no downloads.
-		const timer = livePrefetch.allowed() ? setTimeout(() => {
+		const timer = livePrefetch.on ? setTimeout(() => {
 			if (live && !failed) armed = true;
 		}, PREFETCH_DELAY_MS) : undefined;
 		return () => {
