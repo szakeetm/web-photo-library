@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto, replaceState } from '$app/navigation';
 	import { page, updated } from '$app/state';
 	import Icon from '#lib/components/Icon.svelte';
 	import { app } from '#lib/state.svelte.ts';
@@ -22,6 +22,13 @@
 	import { isFlat, kindIcon, sources } from '#lib/sources.ts';
 	import { sidebarTree } from '#lib/sidebarTree.svelte.ts';
 	import SidebarFolder from '#lib/components/SidebarFolder.svelte';
+
+	// Remember, in each new history entry, which page it was opened from (see App.PageState.from).
+	afterNavigate((nav) => {
+		if (nav.type === 'enter' || nav.type === 'popstate' || !nav.from || nav.from.url.origin !== location.origin) return;
+		const from = nav.from.url.pathname + nav.from.url.search;
+		if (page.state.from !== from) replaceState('', { ...page.state, from });
+	});
 
 	let { children }: LayoutProps = $props();
 

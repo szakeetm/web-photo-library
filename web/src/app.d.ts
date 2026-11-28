@@ -9,6 +9,9 @@ declare global {
 		interface PageState {
 			/** Asset id shown in the full-screen viewer (shallow routing, so Back closes it). */
 			viewer?: string;
+			/** The in-app page this history entry was opened from (path and query): a Back button that
+			 *  leads there goes back in history instead, so that page keeps its scroll position. */
+			from?: string;
 		}
 	}
 }

@@ -3,6 +3,7 @@
 	import Icon from './Icon.svelte';
 	import FilterMenu from './FilterMenu.svelte';
 	import { gridView, gridZoom } from '#lib/gridView.svelte.ts';
+	import { page } from '$app/state';
 
 	let { title, subtitle, back, crumbs, actions }: {
 		title: string;
@@ -11,6 +12,16 @@
 		crumbs?: Snippet;
 		actions?: Snippet;
 	} = $props();
+
+	// Back to the page this one was opened from: go back in history, so it shows where it was left
+	// (scroll position) instead of opening anew at the top. The iPhone app has no browser Back button.
+	function onBack(e: MouseEvent) {
+		if (!back || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+		const to = new URL(back, location.href);
+		if (page.state.from !== to.pathname + to.search) return;
+		e.preventDefault();
+		history.back();
+	}
 </script>
 
 <header class="titlebar">
@@ -25,7 +36,7 @@
 				title="Larger thumbnails (+)">+</button>
 		</div>
 	{/if}
-	{#if back}<a class="back" href={back} aria-label="Back"><Icon name="back" size={20} /></a>{/if}
+	{#if back}<a class="back" href={back} aria-label="Back" onclick={onBack}><Icon name="back" size={20} /></a>{/if}
 	<div class="titles">
 		{#if crumbs}<nav class="crumbs muted">{@render crumbs()}</nav>{/if}
 		<h1><span class="t">{title}</span> {#if subtitle}<span class="sub muted">{subtitle}</span>{/if}</h1>
