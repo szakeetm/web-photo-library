@@ -42,6 +42,8 @@
 	});
 	const filtered = $derived(!trash && gridView.enabled ? applyView(sections, app.byId, gridView.filter, gridView.sort) : sections);
 	const ids = $derived(filtered.flatMap((s) => s.items));
+	/** Live Photos views (the collection, or the Live Photos filter): thumbnails mark the ones kept as still. */
+	const stillMarks = $derived(page.url.pathname === '/live' || (!trash && gridView.enabled && gridView.filter === 'live'));
 	const filterLabel = $derived(
 		[
 			gridView.filter !== 'all' ? FILTERS.find((f) => f.key === gridView.filter)?.label : '',
@@ -52,7 +54,8 @@
 	);
 	const open = $derived(page.state.viewer && ids.includes(page.state.viewer) ? page.state.viewer : null);
 
-	// Desktop: a click selects that photo and opens it (Space opens the selected one again),
+	// Desktop (Photos on the Mac): a click selects that photo; a click on the selected photo (so also a
+	// double-click) or Space opens it,
 	// ⌘/Ctrl-click adds and removes, shift-click selects a range; the action bar shows from two photos on.
 	// Phones: a tap opens the photo; Select or a long press start selecting, and taps add and remove.
 	const desktop = typeof matchMedia !== 'undefined' && matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -69,9 +72,9 @@
 			// unselecting the last one ends selecting
 			if (selection.count === 0) selection.clear();
 		} else if (desktop && !selection.explicit) {
-			// a click selects just that photo and opens it; closing the viewer leaves it selected
-			selection.only(id);
-			pushState('', { viewer: id });
+			// a click selects just that photo; a second click on it opens it (closing the viewer leaves it selected)
+			if (selection.count === 1 && selection.ids.has(id)) pushState('', { viewer: id });
+			else selection.only(id);
 		} else if (selection.active) {
 			selection.toggle(id);
 		} else {
@@ -129,7 +132,7 @@
 		<p class="nomatch muted">Nothing here matches “{filterLabel}”.</p>
 	{/if}
 {/if}
-<Grid sections={filtered} {startAtEnd} {selection} onFocusMove={desktop ? (id) => selection.only(id) : undefined} onActivate={activate} onLongPress={(id) => selection.start(id)} />
+<Grid sections={filtered} {startAtEnd} {selection} {stillMarks} onFocusMove={desktop ? (id) => selection.only(id) : undefined} onActivate={activate} onLongPress={(id) => selection.start(id)} />
 <!-- one photo selected on a desktop: no bar (open it to act on it), but its keys (⌫, L/R) work -->
 {#if selection.active || selection.count}
 	<ActionBar {selection} order={ids} {albumId} {trash} hidden={!selection.active} />

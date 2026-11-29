@@ -17,7 +17,8 @@
 		selecting = false,
 		onActivate,
 		onLongPress,
-		defer = false
+		defer = false,
+		stillMarks = false
 	}: {
 		id: string;
 		x: number;
@@ -29,6 +30,8 @@
 		onLongPress?: (id: string) => void;
 		/** Show only the placeholder for now (the grid is flying past); once loaded, an image stays. */
 		defer?: boolean;
+		/** a Live Photo kept as still shows the Live icon struck through */
+		stillMarks?: boolean;
 	} = $props();
 	let started = $state(false);
 	/** When the grid drops this thumbnail (scrolled far away), WebKit can keep the decoded bitmap of
@@ -180,6 +183,17 @@
 		<span class="cloud off" title="Couldn’t be loaded"><Icon name="cloudOff" size={Math.min(26, Math.max(14, size / 5))} /></span>
 	{/if}
 	{#if asset?.fav}<span class="fav">♥</span>{/if}
+	{#if stillMarks && asset?.st}
+		<span class="still" title="Kept as still photo" aria-label="Kept as still photo">
+			<svg viewBox="0 0 24 24" width={Math.min(18, Math.max(12, size / 9))} height={Math.min(18, Math.max(12, size / 9))} aria-hidden="true"
+				fill="none" stroke="currentColor" stroke-width="1.8">
+				<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+				<circle cx="12" cy="12" r="6" />
+				<circle cx="12" cy="12" r="9.5" stroke-dasharray="1.4 2" />
+				<path d="M4 20L20 4" stroke-width="2" stroke-linecap="round" />
+			</svg>
+		</span>
+	{/if}
 	{#if asset?.dur != null}<span class="dur">{formatDuration(asset.tr ? asset.tr[1] - asset.tr[0] : asset.dur)}</span>{/if}
 </button>
 
@@ -263,6 +277,16 @@
 		color: white;
 		font-size: 12px;
 		text-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+	}
+	.still {
+		position: absolute;
+		left: 5px;
+		top: 5px;
+		display: flex;
+		color: white;
+		filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.7));
+		opacity: 0.9;
+		pointer-events: none;
 	}
 	.dur {
 		position: absolute;

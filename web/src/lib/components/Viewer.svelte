@@ -589,8 +589,8 @@
 	let axis: 'x' | 'y' | 'pan' | 'pinch' | null = null;
 	let start = { x: 0, y: 0, t: 0, tx: 0, ty: 0, scale: 1, dist: 1, cx: 0, cy: 0 };
 	let lastTap = 0;
-	// The grid opens a photo on a single click (desktop): the second click of a habitual double-click
-	// lands here and is not a tap.
+	// The grid opens a photo on a click (desktop: on the selected one): a click right after it, landing
+	// here, is not a tap.
 	const openedAt = performance.now();
 	let tapTimer: ReturnType<typeof setTimeout> | undefined;
 

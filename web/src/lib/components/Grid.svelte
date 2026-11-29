@@ -20,7 +20,8 @@
 		selection,
 		onActivate,
 		onLongPress,
-		onFocusMove
+		onFocusMove,
+		stillMarks = false
 	}: {
 		sections: Section[];
 		startAtEnd?: boolean;
@@ -29,6 +30,8 @@
 		onLongPress?: (id: string) => void;
 		/** desktop: the arrow keys select the photo next to the selected one (Photos on the Mac); unset: no arrow keys */
 		onFocusMove?: (id: string) => void;
+		/** mark Live Photos kept as still (the Live Photos views) */
+		stillMarks?: boolean;
 	} = $props();
 
 	const targets = [64, 96, 136, 200, 300];
@@ -392,6 +395,7 @@
 					selected={selection?.ids.has(id) ?? false}
 					onActivate={activate}
 					{onLongPress}
+					{stillMarks}
 					defer={flinging}
 				/>
 			{/each}
