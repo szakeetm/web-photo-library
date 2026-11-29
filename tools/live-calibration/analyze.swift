@@ -49,33 +49,42 @@ func gray(_ img: CGImage, width: Int) -> Gray {
 
 /// Compares a with b seen through `map` (a's pixel → b's pixel), brightness-matched, over the
 /// pixels that land inside b away from a's borders: mean |Δ|, and the shares changed by > 6% and > 12%.
-func compare(_ a: Gray, _ b: Gray, map: (Float, Float) -> (Float, Float)) -> (mad: Float, c6: Float, c12: Float, cover: Float) {
+let GX = 6, GY = 8
+
+func compare(_ a: Gray, _ b: Gray, map: (Float, Float) -> (Float, Float))
+    -> (mad: Float, c6: Float, c12: Float, cover: Float, grid: [Float]) {
     let m = 4
-    var pairs: [(Float, Float)] = []
+    var pairs: [(Float, Float, Int)] = []   // a, b, grid cell
     pairs.reserveCapacity(a.w * a.h)
     for y in m..<(a.h - m) {
         for x in m..<(a.w - m) {
             let (u, v) = map(Float(x), Float(y))
-            if let bv = sample(b, u, v) { pairs.append((a.px[y * a.w + x], bv)) }
+            if let bv = sample(b, u, v) {
+                let cell = min(GY - 1, y * GY / a.h) * GX + min(GX - 1, x * GX / a.w)
+                pairs.append((a.px[y * a.w + x], bv, cell))
+            }
         }
     }
     let total = Float((a.w - 2 * m) * (a.h - 2 * m))
-    guard pairs.count > Int(total * 0.5) else { return (1, 1, 1, 0) }
+    guard pairs.count > Int(total * 0.5) else { return (1, 1, 1, 0, [Float](repeating: 1, count: GX * GY)) }
     let n = Float(pairs.count)
     let off = pairs.reduce(Float(0)) { $0 + $1.0 - $1.1 } / n
     var sum: Float = 0, c6: Float = 0, c12: Float = 0
-    for (av, bv) in pairs {
+    var hit = [Float](repeating: 0, count: GX * GY), cnt = [Float](repeating: 0, count: GX * GY)
+    for (av, bv, cell) in pairs {
         let d = abs(av - bv - off)
         sum += d
         if d > 0.06 { c6 += 1 }
-        if d > 0.12 { c12 += 1 }
+        if d > 0.12 { c12 += 1; hit[cell] += 1 }
+        cnt[cell] += 1
     }
-    return (sum / n, c6 / n, c12 / n, n / total)
+    let grid = zip(hit, cnt).map { $1 > 20 ? $0 / $1 : -1 }   // -1: cell (mostly) outside the aligned frame
+    return (sum / n, c6 / n, c12 / n, n / total, grid)
 }
 
 /// The camera's movement between a and b (Vision homography), tried in the conventions it may use;
 /// the one that matches best wins (identity too: a tripod).
-func pairMotion(_ a: Gray, _ b: Gray) -> (c6: Float, c12: Float, mad: Float, aligned: Bool) {
+func pairMotion(_ a: Gray, _ b: Gray) -> (c6: Float, c12: Float, mad: Float, aligned: Bool, grid: [Float]) {
     var candidates: [(Float, Float) -> (Float, Float)] = [{ ($0, $1) }]
     let req = VNHomographicImageRegistrationRequest(targetedCGImage: b.image)
     if (try? VNImageRequestHandler(cgImage: a.image).perform([req])) != nil,
@@ -93,10 +102,10 @@ func pairMotion(_ a: Gray, _ b: Gray) -> (c6: Float, c12: Float, mad: Float, ali
             }
         }
     }
-    var best = (c6: Float(1), c12: Float(1), mad: Float.greatestFiniteMagnitude, aligned: false)
+    var best = (c6: Float(1), c12: Float(1), mad: Float.greatestFiniteMagnitude, aligned: false, grid: [Float]())
     for (i, c) in candidates.enumerated() {
         let r = compare(a, b, map: c)
-        if r.mad < best.mad { best = (r.c6, r.c12, r.mad, i > 0) }
+        if r.mad < best.mad { best = (r.c6, r.c12, r.mad, i > 0, r.grid) }
     }
     return best
 }
@@ -118,6 +127,8 @@ struct Out: Encodable {
     let changed: [Float]
     let changed12: [Float]
     let mad: [Float]
+    /// per pair, a 6×8 grid (rows top to bottom) of the share changed by > 12% in each cell; -1 outside
+    let grids: [[Float]]
     let maxShift: Int   // pairs Vision couldn't align better than not moving (kept name for the report)
     let faces: Int
     let people: Int
@@ -143,10 +154,11 @@ func analyze(id: String, path: String) async -> Out {
             frames.append(try await gen.image(at: t).image)
         }
         let g = frames.map { gray($0, width: W) }
-        var changed: [Float] = [], changed12: [Float] = [], mad: [Float] = [], maxShift = 0
+        var changed: [Float] = [], changed12: [Float] = [], mad: [Float] = [], grids: [[Float]] = [], maxShift = 0
         for i in 1..<g.count {
             let r = pairMotion(g[i - 1], g[i])
             changed.append(r.c6); changed12.append(r.c12); mad.append(r.mad)
+            grids.append(r.grid.map { ($0 * 1000).rounded() / 1000 })
             if !r.aligned { maxShift += 1 }
         }
         var faces = 0, people = 0, maxFace = 0.0
@@ -154,10 +166,10 @@ func analyze(id: String, path: String) async -> Out {
             let d = detect(frames[i])
             faces = max(faces, d.faces); people = max(people, d.people); maxFace = max(maxFace, d.maxFace)
         }
-        return Out(id: id, duration: dur, changed: changed, changed12: changed12, mad: mad, maxShift: maxShift, faces: faces, people: people,
+        return Out(id: id, duration: dur, changed: changed, changed12: changed12, mad: mad, grids: grids, maxShift: maxShift, faces: faces, people: people,
                    maxFace: maxFace, ms: Int(Date().timeIntervalSince(t0) * 1000), error: nil)
     } catch {
-        return Out(id: id, duration: 0, changed: [], changed12: [], mad: [], maxShift: 0, faces: 0, people: 0, maxFace: 0,
+        return Out(id: id, duration: 0, changed: [], changed12: [], mad: [], grids: [], maxShift: 0, faces: 0, people: 0, maxFace: 0,
                    ms: Int(Date().timeIntervalSince(t0) * 1000), error: "\(error)")
     }
 }
