@@ -18,6 +18,11 @@ Steps (each resumable; state in <work>/state.json):
   clean     delete the local work files
 
   recompress.py <step> --db <library.sqlite> --work <dir> [--root remote-1]
+
+Redo (re-encode files an earlier run replaced, from the originals in the backup folder, overwriting
+that run's files in place; nothing is moved or renamed again):
+  recompress.py plan --redo-of <earlier work dir> --group mjpeg --work <new dir> --db …
+  then download / encode --encoder x265 --crf 20 / swap / db / clean as above, with the new --work.
 """
 import argparse, json, os, re, shutil, sqlite3, subprocess, sys, time
 
@@ -34,6 +39,11 @@ ap.add_argument("--db", required=True)
 ap.add_argument("--work", required=True)
 ap.add_argument("--root", default="remote-1")
 ap.add_argument("--remote-path")
+ap.add_argument("--encoder", choices=["vt", "x265"], default="vt",
+                help="vt: Apple's hardware HEVC (-q:v 60); x265: software HEVC at --crf (higher quality per byte)")
+ap.add_argument("--crf", default="20")
+ap.add_argument("--redo-of", help="plan: take the replaced videos of this earlier work dir")
+ap.add_argument("--group", help="plan with --redo-of: only this group (mjpeg, old, h264)")
 args = ap.parse_args()
 W = args.work
 os.makedirs(W, exist_ok=True)
@@ -85,7 +95,21 @@ def new_name(rel):
 
 
 # ---------------------------------------------------------------------------------------------------
-if args.step == "plan":
+if args.step == "plan" and args.redo_of:
+    old = json.load(open(f"{args.redo_of}/state.json"))
+    assets = {}
+    for id, a in old["assets"].items():
+        if a.get("swapped") and (not args.group or a["group"] == args.group):
+            a = {k: v for k, v in a.items() if k not in ("result", "swapped")}
+            for p in a["paths"]:
+                p.pop("sidecar_new", None)
+            assets[id] = a
+    remote = old["remote"]
+    state = {"remote": remote, "redo": True, "source": remote.split(":", 1)[0] + ":" + BACKUP, "assets": assets}
+    save()
+    log(f"redo of {len(assets)} videos from {state['source']}, overwriting their files in {remote}")
+
+elif args.step == "plan":
     db = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     rows = db.execute("""
         SELECT a.id, a.videoCodec, a.duration, f.relPath, f.sidecarRelPath, f.size, f.mtime
@@ -116,7 +140,7 @@ elif args.step == "download":
     os.makedirs(f"{W}/src", exist_ok=True)
     files = sorted({a["paths"][0]["rel"] for a in state["assets"].values()})
     open(f"{W}/download.txt", "w").write("\n".join(files) + "\n")
-    rclone("copy", state["remote"], f"{W}/src", "--files-from-raw", f"{W}/download.txt", "--transfers", str(TRANSFERS),
+    rclone("copy", state.get("source", state["remote"]), f"{W}/src", "--files-from-raw", f"{W}/download.txt", "--transfers", str(TRANSFERS),
            "--checkers", "32", "--retries", "5", "--stats", "0")
     missing = [f for f in files if not os.path.exists(f"{W}/src/{f}")]
     log(f"downloaded {len(files) - len(missing)} of {len(files)}", "missing:", missing[:5])
@@ -148,9 +172,14 @@ if args.step == "encode":
             save()
             log(i, "KEEP (unreadable)", p0["rel"])
             continue
-        vargs = ["-c:v", "hevc_videotoolbox", "-q:v", "60", "-tag:v", "hvc1"]
-        if s["pix"] and "10" in s["pix"]:
-            vargs += ["-profile:v", "main10", "-pix_fmt", "p010le"]
+        ten = bool(s["pix"] and "10" in s["pix"])
+        if args.encoder == "x265":   # 4:2:0 always: a 4:2:2 MJPEG would otherwise give Rext HEVC, which Apple doesn't play
+            vargs = ["-c:v", "libx265", "-crf", args.crf, "-preset", "medium", "-tag:v", "hvc1",
+                     "-x265-params", "log-level=error", "-pix_fmt", "yuv420p10le" if ten else "yuv420p"]
+        else:
+            vargs = ["-c:v", "hevc_videotoolbox", "-q:v", "60", "-tag:v", "hvc1"]
+            if ten:
+                vargs += ["-profile:v", "main10", "-pix_fmt", "p010le"]
         aargs = ["-c:a", "copy"] if s["acodec"] == "aac" else ["-c:a", "aac", "-b:a", "160k"]
         fmt = KEEP_EXT.get(os.path.splitext(p0["new"])[1].lower(), "mp4")
         t = time.time()
@@ -193,7 +222,7 @@ elif args.step == "swap":
             shutil.copy2(a["result"]["file"], dst)
             upload.append(p["new"])
             move.append(p["rel"])
-            if p["new"] != p["rel"] and p["sidecar"]:
+            if p["new"] != p["rel"] and p["sidecar"] and not state.get("redo"):
                 # the renamed file's Google sidecar: renamed alike, its title naming the new file
                 sc_old = p["sidecar"]
                 base_old = os.path.basename(p["rel"])
@@ -213,9 +242,12 @@ elif args.step == "swap":
                 move.append(sc_old)
     open(f"{W}/move.txt", "w").write("\n".join(move) + "\n")
     open(f"{W}/upload.txt", "w").write("\n".join(upload) + "\n")
-    log(f"moving {len(move)} originals/sidecars to {backup}, uploading {len(upload)} files")
-    # 1. originals to the backup folder (server-side move, same structure): nothing is overwritten
-    rclone("move", remote, backup, "--files-from-raw", f"{W}/move.txt", "--transfers", str(TRANSFERS), "--stats", "0")
+    log(f"uploading {len(upload)} files over the earlier run's" if state.get("redo")
+        else f"moving {len(move)} originals/sidecars to {backup}, uploading {len(upload)} files")
+    # 1. originals to the backup folder (server-side move, same structure): nothing is overwritten.
+    #    A redo leaves them there; it overwrites the earlier run's files only.
+    if not state.get("redo"):
+        rclone("move", remote, backup, "--files-from-raw", f"{W}/move.txt", "--transfers", str(TRANSFERS), "--stats", "0")
     # 2. the new files into their places
     rclone("copy", out, remote, "--files-from-raw", f"{W}/upload.txt", "--transfers", str(TRANSFERS), "--retries", "5", "--stats", "0")
     # 3. verify by hash, and that every original is in the backup
@@ -240,7 +272,7 @@ elif args.step == "db":
         if not a.get("swapped"):
             continue
         for p in a["paths"]:
-            if p["new"] != p["rel"]:
+            if p["new"] != p["rel"] and not state.get("redo"):   # a redo's files were renamed by the earlier run
                 db.execute("UPDATE file SET relPath = ?, sidecarRelPath = COALESCE(?, sidecarRelPath) WHERE root = ? AND relPath = ?",
                            (p["new"], p.get("sidecar_new"), args.root, p["rel"]))
                 n += 1
