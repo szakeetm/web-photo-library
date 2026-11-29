@@ -8,7 +8,9 @@ import type { Section } from './gridLayout';
 
 export type BaseFilter = 'all' | 'favorites' | 'photos' | 'videos' | 'live' | 'edited' | 'screenshots' | 'selfies' | 'portraits';
 /** Videos by codec (`vcodec:hevc`, `vcodec:unknown`) or by size class (`vsize:fhd`): the desktop sidebar's Videos subcategories. */
-export type ViewFilter = BaseFilter | `vcodec:${string}` | `vsize:${string}`;
+/** Live Photos by category (`live:p` people & animals, `live:s` scenes, `live:o` objects, `live:still`
+ *  kept as still, `live:new` not sorted yet): the desktop sidebar's Live Photos subcategories. */
+export type ViewFilter = BaseFilter | `vcodec:${string}` | `vsize:${string}` | `live:${string}`;
 export type ViewSort = 'newest' | 'oldest' | 'added';
 
 export const MF_SCREENSHOT = 1;
@@ -48,13 +50,31 @@ export function videoSizeKey(a: CatalogAsset): string {
 	return (VIDEO_SIZES.find((s) => long >= s.min) ?? VIDEO_SIZES[VIDEO_SIZES.length - 1]).key;
 }
 
-/** "Videos · HEVC", "Videos · Full HD", or a plain filter's name. */
+/** The Live Photos categories (Live Photo analysis), in sidebar order. */
+export const LIVE_GROUPS: { key: string; label: string }[] = [
+	{ key: 'p', label: 'People & animals' },
+	{ key: 's', label: 'Scenes' },
+	{ key: 'o', label: 'Objects' },
+	{ key: 'still', label: 'Kept still' },
+	{ key: 'new', label: 'Not sorted yet' }
+];
+
+/** Whether a photo is in a Live Photos category: the three sorted ones hold Live Photos still Live;
+ *  Kept still holds every one kept as still, whatever its category. */
+export function inLiveGroup(a: CatalogAsset, key: string): boolean {
+	if (key === 'still') return a.st === true;
+	if (key === 'new') return a.live === true && !a.lc;
+	return a.live === true && a.lc === key;
+}
+
+/** "Videos · HEVC", "Videos · Full HD", "Live Photos · Objects", or a plain filter's name. */
 export function filterLabel(f: ViewFilter): string {
 	if (f.startsWith('vcodec:')) {
 		const c = f.slice(7);
 		return `Videos · ${c === 'unknown' ? 'Unknown codec' : codecLabel(c)}`;
 	}
 	if (f.startsWith('vsize:')) return `Videos · ${VIDEO_SIZES.find((s) => s.key === f.slice(6))?.label ?? f.slice(6)}`;
+	if (f.startsWith('live:')) return `Live Photos · ${LIVE_GROUPS.find((g) => g.key === f.slice(5))?.label ?? f.slice(5)}`;
 	return FILTERS.find((x) => x.key === f)?.label ?? f;
 }
 
@@ -64,6 +84,7 @@ export const isEdited = (a: CatalogAsset) => a.ev > 0 || a.md === true || a.tr !
 export function matches(a: CatalogAsset, f: ViewFilter): boolean {
 	if (f.startsWith('vcodec:')) return a.dur != null && (a.vc ?? 'unknown') === f.slice(7);
 	if (f.startsWith('vsize:')) return a.dur != null && videoSizeKey(a) === f.slice(6);
+	if (f.startsWith('live:')) return inLiveGroup(a, f.slice(5));
 	switch (f as BaseFilter) {
 		case 'all':
 			return true;

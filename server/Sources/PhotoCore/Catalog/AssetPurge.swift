@@ -6,7 +6,7 @@ import GRDB
 /// touched (the caller deletes cached images).
 public enum AssetPurge {
     static let tables = ["album_asset", "edit", "face", "motion", "asset_text", "asset_print", "video_trim",
-                         "meta_edit", "trash", "search_index", "file"]
+                         "meta_edit", "trash", "search_index", "live_analysis", "file"]
 
     public static func purge(_ ids: [String], _ d: Database) throws {
         guard !ids.isEmpty else { return }

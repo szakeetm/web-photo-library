@@ -40,10 +40,13 @@ public struct CatalogAsset: Codable, Sendable, Equatable {
     public var st: Bool? = nil
     /// A video's codec (h264, hevc, vp9…); absent for photos and when unknown.
     public var vc: String? = nil
+    /// A Live Photo's category once its clip is analysed: "p" people & animals, "s" scenes, "o" objects
+    /// (the static candidates); absent otherwise.
+    public var lc: String? = nil
 }
 
 /// Version of the catalog payload. Clients keeping an offline replica discard it when this changes.
-public let catalogFormat = 12
+public let catalogFormat = 13
 
 public struct CatalogSnapshot: Codable, Sendable {
     public var format = catalogFormat
@@ -163,12 +166,13 @@ public final class CatalogService: Sendable {
             SELECT a.id, a.width, a.height, a.takenAt, a.tzOffset, a.favorite, a.archived, a.stillOnly, a.blurhash, a.editVersion, a.mediaFlags, a.addedAt,
                    a.lat, a.lon, a.placeId, a.kind, a.duration, a.videoCodec, a.dateSource = 'photos' AS pd,
                    EXISTS (SELECT 1 FROM motion m WHERE m.assetId = a.id) AS live,
+                   \(LiveAnalysis.categorySQL) AS lc,
                    EXISTS (SELECT 1 FROM meta_edit me WHERE me.assetId = a.id) AS md,
                    (SELECT vt.start || ',' || vt."end" FROM video_trim vt WHERE vt.assetId = a.id) AS trim,
                    (SELECT GROUP_CONCAT(DISTINCT fc.personId) FROM face fc JOIN person p ON p.id = fc.personId
                      WHERE fc.assetId = a.id AND p.hidden = 0) AS people,
                    GROUP_CONCAT(f.folderId) AS folders, MIN(COALESCE(f.name, f.relPath)) AS relPath
-            FROM asset a JOIN file f ON f.assetId = a.id
+            FROM asset a JOIN file f ON f.assetId = a.id LEFT JOIN live_analysis la ON la.assetId = a.id
             WHERE a.missingSince IS NULL AND \(trashed ? "" : "NOT ")EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id) \(filter)
             GROUP BY a.id
             ORDER BY a.takenAt DESC, a.id
@@ -192,7 +196,8 @@ public final class CatalogService: Sendable {
                                     tr: (r["trim"] as String?).map { $0.split(separator: ",").compactMap { Double($0) }.map { ($0 * 100).rounded() / 100 } },
                                     arc: (r["archived"] as Bool) ? true : nil,
                                     st: (r["live"] as Bool) && (r["stillOnly"] as Bool) ? true : nil,
-                                    vc: (r["kind"] as String) == "video" ? (r["videoCodec"] as String?)?.lowercased() : nil)
+                                    vc: (r["kind"] as String) == "video" ? (r["videoCodec"] as String?)?.lowercased() : nil,
+                                    lc: (r["live"] as Bool) ? r["lc"] : nil)
         }
     }
 

@@ -352,6 +352,22 @@ public final class AppDatabase: Sendable {
             // A Live Photo kept as a still: the motion clip stays on disk, the app and exports leave it out.
             try db.execute(sql: "ALTER TABLE asset ADD COLUMN stillOnly BOOLEAN NOT NULL DEFAULT 0")
         }
+        m.registerMigration("v25-live-analysis") { db in
+            // What a Live Photo's clip shows (Apple Vision), to sort Live Photos into People & animals,
+            // Scenes and Objects. The category is worked out from these when the catalog is read.
+            try db.execute(sql: """
+                CREATE TABLE live_analysis (
+                    assetId TEXT PRIMARY KEY,
+                    version INTEGER NOT NULL,
+                    faces INTEGER NOT NULL,
+                    hands INTEGER NOT NULL,
+                    people DOUBLE NOT NULL,
+                    animal DOUBLE NOT NULL,
+                    scene DOUBLE NOT NULL,
+                    labels TEXT NOT NULL,
+                    failed BOOLEAN NOT NULL DEFAULT 0)
+                """)
+        }
         return m
     }
 }

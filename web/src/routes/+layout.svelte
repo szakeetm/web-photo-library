@@ -5,7 +5,7 @@
 	import { page, updated } from '$app/state';
 	import Icon from '#lib/components/Icon.svelte';
 	import { app } from '#lib/state.svelte.ts';
-	import { gridView, VIDEO_SIZES, videoSizeKey, type ViewFilter } from '#lib/gridView.svelte.ts';
+	import { gridView, inLiveGroup, LIVE_GROUPS, VIDEO_SIZES, videoSizeKey, type ViewFilter } from '#lib/gridView.svelte.ts';
 	import { codecLabel } from '#lib/video.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { pins } from '#lib/pins.svelte.ts';
@@ -110,6 +110,12 @@
 				items: VIDEO_SIZES.filter((s) => sizes.has(s.key)).map((s) => ({ f: `vsize:${s.key}` as ViewFilter, label: s.label, n: sizes.get(s.key)! }))
 			}
 		];
+	});
+	/** The sidebar's Live Photos categories (Live Photo analysis), with counts; Not sorted yet only while some are. */
+	const liveGroups = $derived.by(() => {
+		const n = new Map<string, number>();
+		for (const a of app.index.live) for (const g of LIVE_GROUPS) if (inLiveGroup(a, g.key)) n.set(g.key, (n.get(g.key) ?? 0) + 1);
+		return LIVE_GROUPS.filter((g) => g.key !== 'new' || n.has('new')).map((g) => ({ f: `live:${g.key}` as ViewFilter, label: g.label, n: n.get(g.key) ?? 0 }));
 	});
 	const onLibrary = $derived(page.url.pathname === '/');
 	const libraryFilter = $derived(onLibrary && gridView.enabled ? gridView.filter : 'all');
@@ -286,6 +292,23 @@
 									>
 								{/each}
 							{/if}
+						{/each}
+					{/if}
+				{:else if l.f === 'live' && app.index.live.length}
+					{@const lOpen = sidebarTree.isSubOpen('live')}
+					<div class="subrow">
+						<a href="/" class:active={libraryFilter === l.f} onclick={(e) => showLibrary(l.f, e)}
+							><Icon name={l.icon} size={20} /> {l.label}</a
+						>
+						<button class="twisty" class:open={lOpen} aria-expanded={lOpen} aria-label={lOpen ? 'Collapse Live Photos' : 'Expand Live Photos'}
+							onclick={() => sidebarTree.toggleSub('live')}><Icon name="chevron" size={11} /></button
+						>
+					</div>
+					{#if lOpen}
+						{#each liveGroups as it (it.f)}
+							<a class="leaf live" href="/" class:active={libraryFilter === it.f} onclick={(e) => showLibrary(it.f, e)}
+								><span>{it.label}</span><span class="badge">{it.n.toLocaleString()}</span></a
+							>
 						{/each}
 					{/if}
 				{:else}
@@ -692,6 +715,9 @@
 		.sidebar a.leaf {
 			padding: 5px 10px 5px 50px;
 			font-size: 13px;
+		}
+		.sidebar a.leaf.live {
+			padding-left: 40px;
 		}
 		.twisty {
 			width: 20px;

@@ -34,7 +34,8 @@
 		'import-takeout-albums': 'Import Takeout albums',
 		faces: 'Find faces',
 		recluster: 'Regroup faces',
-		objects: 'Analyse photos'
+		objects: 'Analyse photos',
+		'live-analysis': 'Sort Live Photos'
 	};
 	/** A source's name by its root, for "Refresh <source>". */
 	function sourceTitle(root: string): string {
@@ -53,7 +54,7 @@
 	const busyTitle = $derived(
 		!current
 			? undefined
-			: current.kind === 'faces' || current.kind === 'objects'
+			: current.kind === 'faces' || current.kind === 'objects' || current.kind === 'live-analysis'
 				? `Wait for ${jobName(current)} to finish, or turn it off in Photo analysis.`
 				: `Wait for ${jobName(current)} to finish (see Server → Activity).`
 	);
@@ -65,6 +66,7 @@
 		images: 'Generating thumbnails and previews',
 		faces: 'Looking for faces',
 		analyse: 'Analysing photos',
+		live: 'Sorting Live Photos',
 		remote: 'Fetching from remote sources'
 	};
 
@@ -87,6 +89,27 @@
 			? `${n(settings.analysisPending)} not analysed yet`
 			: `turned off, so the other ${n(settings.analysisPending)} aren't analysed`;
 		return `${n(done)} of ${n(settings.analysisTotal)} analysed · ${left}`;
+	});
+
+	/** Live Photo analysis: running, waiting, or how far it got (paused while turned off). */
+	const liveJob = $derived(
+		current?.kind === 'live-analysis' ? current : (recent.find((r) => r.kind === 'live-analysis' && r.state === 'queued') ?? null)
+	);
+	const liveStatus = $derived.by(() => {
+		const n = (x: number) => x.toLocaleString();
+		const j = liveJob;
+		if (j?.state === 'running') {
+			const what = j.detail ?? 'Sorting Live Photos';
+			return j.total > 0 ? `${what}… ${n(j.progress)} of ${n(j.total)} (${Math.floor((j.progress / j.total) * 100)}%)` : `${what}…`;
+		}
+		if (j?.state === 'queued') return 'Waiting for the current job to finish';
+		if (!settings) return '';
+		const { liveAnalysisDone: done, liveAnalysisTotal: total } = settings;
+		if (total === 0) return 'No Live Photos yet';
+		if (done >= total) return `All ${n(total)} Live Photos sorted`;
+		return settings.liveAnalysisEnabled
+			? `${n(done)} of ${n(total)} sorted · ${n(total - done)} to go`
+			: `Paused at ${n(done)} of ${n(total)} sorted · turn it on to carry on`;
 	});
 
 	async function loadSettings() {
@@ -528,7 +551,7 @@
 		if (settings) mapStyle = settings.mapStyleURL ?? '';
 	});
 
-	async function setAnalysis(change: { facesEnabled?: boolean; objectsEnabled?: boolean }) {
+	async function setAnalysis(change: { facesEnabled?: boolean; objectsEnabled?: boolean; liveAnalysisEnabled?: boolean }) {
 		try {
 			settings = await api.saveSettings(change);
 			poll();
@@ -1066,6 +1089,24 @@
 				onclick={() => start('objects')}>Analyse photos</button
 			>
 			<span class="small" class:muted={!analysisJob}>{analysisStatus}</span>
+		</div>
+		<div class="row">
+			<div class="label">
+				<div>Live Photos</div>
+				<div class="muted small">
+					Looks at each Live Photo's movie (people, animals, hands, outdoor scenes, water…) and sorts them in the sidebar under
+					Live Photos: People &amp; animals, Scenes, and Objects, the ones worth keeping as still. Movies on remote sources are
+					downloaded for it. Turning it off pauses it; turning it on again carries on where it stopped.
+				</div>
+			</div>
+			<label class="switch">
+				<input type="checkbox" checked={settings?.liveAnalysisEnabled ?? true}
+					onchange={(e) => setAnalysis({ liveAnalysisEnabled: (e.target as HTMLInputElement).checked })} />
+				<span>On</span>
+			</label>
+		</div>
+		<div class="row actions">
+			<span class="small" class:muted={!liveJob}>{liveStatus}</span>
 		</div>
 	</section>
 

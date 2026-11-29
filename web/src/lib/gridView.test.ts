@@ -158,3 +158,20 @@ describe('video subcategories', () => {
 		expect(filterLabel('videos')).toBe('Videos');
 	});
 });
+
+describe('Live Photos categories', () => {
+	const people = mk('p', '2024-01-01T00:00:00Z', { live: true, lc: 'p' });
+	const object = mk('o', '2024-01-01T00:00:00Z', { live: true, lc: 'o' });
+	const stilled = mk('s', '2024-01-01T00:00:00Z', { st: true, lc: 'o' });
+	const unsorted = mk('n', '2024-01-01T00:00:00Z', { live: true });
+
+	it('sorts Live Photos still Live by category; Kept still takes every one kept as still', () => {
+		expect(matches(people, 'live:p')).toBe(true);
+		expect(matches(object, 'live:o')).toBe(true);
+		expect(matches(stilled, 'live:o')).toBe(false); // already kept still: only in Kept still
+		expect(matches(stilled, 'live:still')).toBe(true);
+		expect(matches(unsorted, 'live:new')).toBe(true);
+		expect(matches(object, 'live:new')).toBe(false);
+		expect(filterLabel('live:o')).toBe('Live Photos · Objects');
+	});
+});

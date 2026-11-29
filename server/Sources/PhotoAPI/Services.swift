@@ -56,6 +56,7 @@ public final class Services: @unchecked Sendable {
         _ = try? catalog.compactChangeLog()
         jobs.resumeInterrupted()
         if !inMemory && !dataLocationMissing {
+            jobs.enqueueLiveAnalysisIfNeeded()
             // after a restore: catch up with what changed in the library since the backup
             if (try? BackupService.finishRestore(paths, settings: settings)) ?? nil != nil, (try? settings.get(.libraryPath)) ?? nil != nil {
                 _ = jobs.enqueue(.detectChanges)

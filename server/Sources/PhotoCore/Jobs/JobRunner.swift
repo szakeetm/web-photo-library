@@ -14,6 +14,9 @@ public enum JobKind: String, Sendable, CaseIterable {
     /// Analyse photos not done yet: text in them (OCR) and duplicate fingerprints. (Named from when
     /// it also recognised objects.)
     case objects
+    /// Sort Live Photos by what their clips show (Apple Vision). Works in batches and queues itself
+    /// again, so scans and other jobs get their turn in between.
+    case liveAnalysis = "live-analysis"
 }
 
 /// Runs library jobs one at a time on a background queue; state is persisted in the `job` table.
@@ -65,7 +68,7 @@ public final class JobRunner: @unchecked Sendable {
     /// Jobs that pick up where they stopped when run again: files already indexed, images already
     /// rendered and photos already scanned for faces are skipped. An interrupted Rebuild caches
     /// continues as Detect changes, which renders whatever is missing (rerunning it would start over).
-    static let resumable: [JobKind] = [.detectChanges, .reindex, .rebuildCaches, .faces, .objects]
+    static let resumable: [JobKind] = [.detectChanges, .reindex, .rebuildCaches, .faces, .objects, .liveAnalysis]
     private var interrupted: [JobKind] = []
 
     /// Restarts the jobs a server restart interrupted (call once the server is set up).
@@ -273,7 +276,7 @@ public final class JobRunner: @unchecked Sendable {
             let failures = kind == .detectChanges ? try generateDerivatives(id: id, isCancelled: cancelled) : []
             let placed = try PlaceService(db: db).geocodePending()
             if placed > 0 { notes.append("\(placed) photo\(placed == 1 ? "" : "s") placed on the map.") }
-            if kind == .detectChanges { enqueueFacesIfNeeded(); enqueueObjectsIfNeeded() }
+            if kind == .detectChanges { enqueueFacesIfNeeded(); enqueueObjectsIfNeeded(); enqueueLiveAnalysisIfNeeded() }
             if kind == .detectChanges, let pending = try? AlbumService(db: db, settings: settings, dataDir: dataDir).pendingTakeoutAlbums(), pending > 0 {
                 notes.append("\(pending) Google Takeout album\(pending == 1 ? "" : "s") can be imported (Settings → Import Takeout albums).")
             }
@@ -299,6 +302,8 @@ public final class JobRunner: @unchecked Sendable {
             return try scanFaces(id: id, isCancelled: cancelled)
         case .objects:
             return try scanObjects(id: id, isCancelled: cancelled)
+        case .liveAnalysis:
+            return try analyzeLivePhotos(id: id, isCancelled: cancelled)
         case .recluster:
             let n = try FaceService(db: db).cluster()
             return "\(n) group\(n == 1 ? "" : "s") of faces found"
@@ -335,6 +340,69 @@ public final class JobRunner: @unchecked Sendable {
         guard let pending = try? Self.pendingAnalysis(db, limit: 1), !pending.isEmpty else { return }
         let queued = recent(limit: 10).contains { $0.kind == JobKind.objects.rawValue && ($0.state == "queued" || $0.state == "running") }
         if !queued { enqueue(.objects) }
+    }
+
+    /// Queues Live Photo analysis when it is on and clips are waiting for it.
+    public func enqueueLiveAnalysisIfNeeded() {
+        guard !Self.underTests, (try? settings.get(.liveAnalysisEnabled)) ?? true else { return }
+        guard let pending = try? LiveAnalysis.pending(db, limit: 1), !pending.isEmpty else { return }
+        let queued = recent(limit: 10).contains { $0.kind == JobKind.liveAnalysis.rawValue && ($0.state == "queued" || $0.state == "running") }
+        if !queued { enqueue(.liveAnalysis) }
+    }
+
+    /// Clips per run of the Live Photo analysis; then it queues itself again behind other jobs.
+    static let liveBatch = 400
+    /// Clips fetched from remote sources at once, ahead of analysing them.
+    static let liveFetchChunk = 24
+
+    /// Analyses up to `liveBatch` Live Photo clips (one at a time, see LiveAnalysis.analyze); clips on
+    /// remote sources are fetched ahead in chunks. Progress is over all Live Photos, so it reads the
+    /// same across batches. What's done is stored per photo, so a stop (turned off, restart) loses nothing.
+    private func analyzeLivePhotos(id: Int64, isCancelled: @escaping () -> Bool) throws -> String {
+        guard (try? settings.get(.liveAnalysisEnabled)) ?? true else { return "Live Photo analysis is turned off." }
+        let catalog = CatalogService(db: db, settings: settings)
+        let all = try LiveAnalysis.pending(db)
+        let ids = Array(all.prefix(Self.liveBatch))
+        let (done0, total) = try LiveAnalysis.counts(db)
+        let report = progressReporter(id, phase: "live")
+        report(done0, total)
+        var done = 0, failed = 0
+        for start in stride(from: 0, to: ids.count, by: Self.liveFetchChunk) {
+            if isCancelled() { break }
+            let chunk = Array(ids[start..<min(start + Self.liveFetchChunk, ids.count)])
+            // clips on remote sources: fetched together (parallel transfers), skipping those already here
+            let remote = (try? db.writer.read { try MotionRow.filter(keys: chunk).fetchAll($0) })?
+                .filter { RemoteSources.isRemote($0.root) }.map(\.assetId) ?? []
+            if !remote.isEmpty {
+                update(id) { $0.detail = "Fetching Live Photo clips from the remote source" }
+                catalog.originals.prefetch(ids: [], motionIds: remote, isCancelled: isCancelled)
+                update(id) { $0.detail = nil }
+            }
+            for assetId in chunk {
+                if isCancelled() { break }
+                InteractiveWork.yield()
+                autoreleasepool {
+                    var findings: LiveAnalysis.Findings?
+                    if let clip = try? catalog.originals.motion(id: assetId) { findings = try? LiveAnalysis.analyze(clip: clip) }
+                    // unreadable or unreachable: stored as failed (counted done) so it isn't retried forever;
+                    // a clip that can't be fetched now is tried again by the next version bump only
+                    if findings == nil { failed += 1 }
+                    try? db.writer.write { try LiveAnalysis.store($0, assetId: assetId, findings: findings) }
+                }
+                done += 1
+                report(min(total, done0 + done), total)
+            }
+        }
+        if isCancelled() { throw ScanError.cancelled }
+        let left = all.count - done
+        if left > 0 {
+            // the rest after whatever else is waiting (a scan, faces…)
+            DispatchQueue.global(qos: .utility).async { [weak self] in self?.enqueueLiveAnalysisIfNeeded() }
+        }
+        var msg = "\(done) Live Photo\(done == 1 ? "" : "s") analysed"
+        if failed > 0 { msg += ", \(failed) clip\(failed == 1 ? "" : "s") couldn't be read" }
+        if left > 0 { msg += "; \(left) to go (continues after other jobs)" }
+        return msg
     }
 
     /// Photos and videos missing any analysis (text, fingerprints), newest first.

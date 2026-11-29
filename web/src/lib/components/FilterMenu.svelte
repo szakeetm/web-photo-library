@@ -7,8 +7,10 @@
 	let root: HTMLElement;
 
 	const sort = $derived(gridView.sort ?? gridView.natural);
-	/** A Videos subcategory (sidebar) shows as Videos here. */
-	const shown = $derived(gridView.filter.startsWith('vcodec:') || gridView.filter.startsWith('vsize:') ? 'videos' : gridView.filter);
+	/** A Videos or Live Photos subcategory (sidebar) shows as Videos or Live Photos here. */
+	const shown = $derived(
+		gridView.filter.startsWith('vcodec:') || gridView.filter.startsWith('vsize:') ? 'videos' : gridView.filter.startsWith('live:') ? 'live' : gridView.filter
+	);
 
 	function pickFilter(f: ViewFilter) {
 		gridView.set(f, gridView.sort);

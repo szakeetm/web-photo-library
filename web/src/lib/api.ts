@@ -6,7 +6,7 @@ export type ImageFmt = 'heic' | 'jpeg';
 /** API contract version this client was built against. Must equal the server's `apiVersion`; otherwise the app must update. */
 export const CLIENT_API_VERSION = 8;
 /** Catalog payload format this client understands. */
-export const CATALOG_FORMAT = 12;
+export const CATALOG_FORMAT = 13;
 
 /** Called with the server's API version from every response. */
 let versionListener: ((serverApi: number, updateRequired: boolean) => void) | undefined;
@@ -67,6 +67,8 @@ export interface CatalogAsset {
 	st?: boolean;
 	/** a video's codec (h264, hevc, vp9…), lower case; absent for photos and when unknown */
 	vc?: string;
+	/** a Live Photo's category once its clip is analysed: p people & animals, s scenes, o objects (static candidates) */
+	lc?: 'p' | 's' | 'o';
 }
 
 /** A date change for several photos: the instant moves by `shift` seconds; with `tzOffset` they get
@@ -342,6 +344,10 @@ export interface Settings {
 	/** Photos and videos still waiting for Analyse photos (text, duplicates), out of all of them. */
 	analysisPending: number;
 	analysisTotal: number;
+	/** Live Photo analysis (sorts Live Photos by what their clips show): on, and how far it got */
+	liveAnalysisEnabled: boolean;
+	liveAnalysisDone: number;
+	liveAnalysisTotal: number;
 	/** rclone on the server (backups, remote sources); null when it isn't installed */
 	rclone: RcloneInfo | null;
 	/** library folders on rclone remotes */
@@ -722,6 +728,7 @@ export const api = {
 		ownerLogin?: string;
 		facesEnabled?: boolean;
 		objectsEnabled?: boolean;
+		liveAnalysisEnabled?: boolean;
 		mapStyleURL?: string;
 		originalsCacheGB?: number;
 		/** a source's auto-refresh: minutes, or null for off */

@@ -7,6 +7,8 @@
 	import { app } from '#lib/state.svelte.ts';
 	import { Selection, SELECT_ALL_MAX, selectAllRefused } from '#lib/selection.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
+	import { stillBatch } from '#lib/stillBatch.svelte.ts';
+	import { net } from '#lib/net.svelte.ts';
 	import ActionBar from './ActionBar.svelte';
 	import Grid from './Grid.svelte';
 	import Viewer from './Viewer.svelte';
@@ -43,7 +45,13 @@
 	const filtered = $derived(!trash && gridView.enabled ? applyView(sections, app.byId, gridView.filter, gridView.sort) : sections);
 	const ids = $derived(filtered.flatMap((s) => s.items));
 	/** Live Photos views (the collection, or the Live Photos filter): thumbnails mark the ones kept as still. */
-	const stillMarks = $derived(page.url.pathname === '/live' || (!trash && gridView.enabled && gridView.filter === 'live'));
+	const stillMarks = $derived(
+		page.url.pathname === '/live' || (!trash && gridView.enabled && (gridView.filter === 'live' || gridView.filter.startsWith('live:')))
+	);
+	/** Live Photos › Objects and › Kept still have a button for their whole list. */
+	const batch = $derived(
+		trash || !gridView.enabled || !ids.length ? null : gridView.filter === 'live:o' ? true : gridView.filter === 'live:still' ? false : null
+	);
 	const filterLabel = $derived(
 		[
 			gridView.filter !== 'all' ? nameOfFilter(gridView.filter) : '',
@@ -124,10 +132,23 @@
 </script>
 
 {#if !trash && gridView.enabled && gridView.active}
-	<div class="viewchip">
-		<span>{filterLabel}</span>
-		{#if gridView.filter !== 'all'}<span class="count" title="Matching this filter">{ids.length.toLocaleString()}</span>{/if}
-		<button class="icon-btn" aria-label="Show all" title="Show all" onclick={() => gridView.set('all', null)}><Icon name="close" size={14} /></button>
+	<div class="viewrow">
+		<div class="viewchip">
+			<span>{filterLabel}</span>
+			{#if gridView.filter !== 'all'}<span class="count" title="Matching this filter">{ids.length.toLocaleString()}</span>{/if}
+			<button class="icon-btn" aria-label="Show all" title="Show all" onclick={() => gridView.set('all', null)}><Icon name="close" size={14} /></button>
+		</div>
+		{#if batch != null}
+			{#if stillBatch.busy}
+				<span class="batchnote muted"
+					>{stillBatch.busy.still ? 'Keeping as still' : 'Making Live again'}… {stillBatch.busy.done.toLocaleString()} of {stillBatch.busy.total.toLocaleString()}</span
+				>
+			{:else}
+				<button class="batchbtn" disabled={!net.online} onclick={() => stillBatch.run([...ids], batch)}
+					>{batch ? `Keep all ${ids.length.toLocaleString()} as still…` : `Make all ${ids.length.toLocaleString()} Live again…`}</button
+				>
+			{/if}
+		{/if}
 	</div>
 	{#if ids.length === 0 && sections.some((s) => s.items.length)}
 		<p class="nomatch muted">Nothing here matches “{filterLabel}”.</p>
@@ -138,11 +159,87 @@
 {#if selection.active || selection.count}
 	<ActionBar {selection} order={ids} {albumId} {trash} hidden={!selection.active} />
 {/if}
+{#if stillBatch.undo}
+	<div class="undo" role="status" aria-live="polite">
+		<span>{stillBatch.undo.text}</span>
+		<button class="link" onclick={() => stillBatch.undoLast()}>Undo</button>
+		<button class="close" aria-label="Dismiss" onclick={() => stillBatch.dismiss()}>×</button>
+	</div>
+{/if}
 {#if open}
 	<Viewer {ids} id={open} onChange={(id) => replaceState('', { viewer: id })} onClose={() => history.back()} {trash} />
 {/if}
 
 <style>
+	.viewrow {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px 10px;
+		margin: 2px 12px 6px;
+	}
+	.viewrow .viewchip {
+		margin: 0;
+	}
+	/* a whole Live Photos category at once */
+	.batchbtn {
+		padding: 4px 12px;
+		border: none;
+		border-radius: 999px;
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		color: white;
+		background: var(--accent);
+		cursor: pointer;
+	}
+	.batchbtn:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	.batchnote {
+		font-size: 13px;
+	}
+	/* Undo after a batch (as after a deletion) */
+	.undo {
+		position: fixed;
+		z-index: 302;
+		left: 50%;
+		bottom: calc(var(--tabbar-h, 0px) + 20px + env(safe-area-inset-bottom));
+		transform: translateX(-50%);
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		padding: 10px 12px 10px 16px;
+		border-radius: 12px;
+		background: rgba(30, 30, 30, 0.92);
+		color: white;
+		font-size: 14px;
+		box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
+	}
+	.undo .link {
+		border: none;
+		background: none;
+		color: #4da3ff;
+		font: inherit;
+		font-weight: 600;
+		cursor: pointer;
+		padding: 4px;
+	}
+	.undo .close {
+		border: none;
+		background: none;
+		color: rgba(255, 255, 255, 0.7);
+		font-size: 18px;
+		cursor: pointer;
+		padding: 0 4px;
+	}
+	@media (min-width: 768px) {
+		.undo {
+			left: calc(50% + var(--sidebar-w) / 2);
+			bottom: 24px;
+		}
+	}
 	.viewchip {
 		display: flex;
 		align-items: center;

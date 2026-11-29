@@ -22,6 +22,9 @@ extension SettingKey where T == Bool {
     public static let facesEnabled = SettingKey("facesEnabled", default: true)
     /// Text and duplicate fingerprints (Analyse photos; the name is from when it also recognised objects)
     public static let objectsEnabled = SettingKey("objectsEnabled", default: true)
+    /// Live Photo analysis (Apple Vision on the motion clips): sorts Live Photos into People & animals,
+    /// Scenes and Objects. Turning it off pauses it; on again, it carries on where it stopped.
+    public static let liveAnalysisEnabled = SettingKey("liveAnalysisEnabled", default: true)
 }
 
 extension SettingKey where T == String? {

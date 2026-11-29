@@ -64,7 +64,7 @@ struct APIRoutes {
     }
     struct SettingsBody: Codable {
         var libraryPath: String?; var uploadsPath: String?; var ownerLogin: String?
-        var facesEnabled: Bool?; var objectsEnabled: Bool?; var mapStyleURL: String?
+        var facesEnabled: Bool?; var objectsEnabled: Bool?; var liveAnalysisEnabled: Bool?; var mapStyleURL: String?
         var originalsCacheGB: Int?
         /// A source's auto-refresh: minutes between scans (one of SourceRefresh.choices), 0 for Immediate
         /// (watched; not remote sources), or nil for off.
@@ -105,6 +105,7 @@ struct APIRoutes {
         let mapStyleURL: String?; let defaultMapStyleURL: String
         /// Photos and videos still waiting for Analyse photos (text, duplicates), out of all of them.
         let analysisPending: Int; let analysisTotal: Int
+        let liveAnalysisEnabled: Bool; let liveAnalysisDone: Int; let liveAnalysisTotal: Int
         /// rclone on this Mac (for backups and remote sources); nil when it isn't installed
         let rclone: RcloneInfo.Info?
         /// library folders on rclone remotes
@@ -238,6 +239,11 @@ struct APIRoutes {
             if let o = body.objectsEnabled {
                 try services.settings.set(.objectsEnabled, o)
                 if o { services.jobs.enqueueObjectsIfNeeded() } else { services.jobs.cancelAll(.objects) }
+            }
+            if let l = body.liveAnalysisEnabled {
+                // off pauses it (what's done stays); on carries on where it stopped
+                try services.settings.set(.liveAnalysisEnabled, l)
+                if l { services.jobs.enqueueLiveAnalysisIfNeeded() } else { services.jobs.cancelAll(.liveAnalysis) }
             }
             if let r = body.sourceRefresh {
                 guard try services.jobs.sourceRoots().contains(r.root) else { return errorResponse(.badRequest, "Unknown source") }
@@ -860,6 +866,7 @@ struct APIRoutes {
             return sum + ((attrs?[.size] as? NSNumber)?.int64Value ?? 0)
         }
         let analysis = try JobRunner.analysisCounts(services.db)
+        let live = try LiveAnalysis.counts(services.db)
         let counts = try RemoteSources.fileCounts(services.db)
         let cacheParts = services.derivatives().sizeByFolder().filter { $0.bytes > 0 }.map { CachePart(name: $0.name, bytes: $0.bytes) }
         return try json(SettingsResponse(libraryPath: try s.get(.libraryPath), uploadsPath: try s.get(.uploadsPath), ownerLogin: try s.get(.ownerLogin),
@@ -870,6 +877,7 @@ struct APIRoutes {
                                          faceModelPath: FaceAnalyzer.modelURL(dataDir: services.paths.dataDir).path,
                                          mapStyleURL: try s.get(.mapStyleURL), defaultMapStyleURL: Self.defaultMapStyle,
                                          analysisPending: analysis.pending, analysisTotal: analysis.total,
+                                         liveAnalysisEnabled: try s.get(.liveAnalysisEnabled), liveAnalysisDone: live.done, liveAnalysisTotal: live.total,
                                          rclone: RcloneInfo.current(), remoteSources: try sourceInfos(), photosLibraries: try photosInfos(),
                                          localFolders: try localFolderInfos(),
                                          libraryFiles: counts[Roots.library]?.0 ?? 0,

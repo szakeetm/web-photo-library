@@ -1,0 +1,66 @@
+import Testing
+import Foundation
+import GRDB
+@testable import PhotoCore
+
+@Suite struct LiveAnalysisTests {
+    typealias F = LiveAnalysis.Findings
+
+    @Test func categoryRule() {
+        #expect(LiveAnalysis.category(F(), stillFaces: false) == "o")
+        #expect(LiveAnalysis.category(F(), stillFaces: true) == "p")
+        #expect(LiveAnalysis.category(F(faces: 1), stillFaces: false) == "p")
+        #expect(LiveAnalysis.category(F(hands: 1), stillFaces: false) == "p")
+        #expect(LiveAnalysis.category(F(people: 0.6), stillFaces: false) == "p")
+        #expect(LiveAnalysis.category(F(people: 0.4), stillFaces: false) == "o")
+        #expect(LiveAnalysis.category(F(animal: 0.9), stillFaces: false) == "p")
+        #expect(LiveAnalysis.category(F(scene: 0.3), stillFaces: false) == "s")
+        #expect(LiveAnalysis.category(F(scene: 0.2), stillFaces: false) == "o")
+        // people win over scenery
+        #expect(LiveAnalysis.category(F(people: 0.9, scene: 0.9), stillFaces: false) == "p")
+    }
+
+    /// Findings stored per photo give the catalog its category (the same rule in SQL, a face in the
+    /// still included); pending and counts follow.
+    @Test func storedFindingsGiveTheCatalogCategory() throws {
+        let (db, _, ids) = try ExportPlanTests().setup()
+        let a = ids["A/a.jpg"]!, b = ids["B/a.jpg"]!, c = ids["B/b.png"]!
+        try db.writer.write { d in
+            for (i, id) in [a, b, c].enumerated() {
+                try d.execute(sql: "INSERT INTO motion (assetId, root, relPath, size, mtime) VALUES (?, 'library', ?, 10, 0)",
+                              arguments: [id, "m\(i).mov"])
+            }
+        }
+        #expect(Set(try LiveAnalysis.pending(db)) == [a, b, c])
+        #expect(try LiveAnalysis.counts(db) == (0, 3))
+        func lc(_ id: String) throws -> String? { try db.writer.read { try CatalogService.catalogAssets($0, ids: [id]) }.first?.lc }
+        #expect(try lc(a) == nil)   // not analysed yet
+
+        try db.writer.write { d in
+            try LiveAnalysis.store(d, assetId: a, findings: F(scene: 0.8))
+            try LiveAnalysis.store(d, assetId: b, findings: F())
+            try LiveAnalysis.store(d, assetId: c, findings: nil)   // unreadable: done, an Object
+        }
+        #expect(try lc(a) == "s")
+        #expect(try lc(b) == "o")
+        #expect(try lc(c) == "o")
+        #expect(try LiveAnalysis.pending(db).isEmpty)
+        #expect(try LiveAnalysis.counts(db) == (3, 3))
+
+        // a face found in the still later makes it People & animals
+        try db.writer.write { d in
+            try d.execute(sql: "INSERT INTO face (assetId, x, y, w, h, quality, embedding) VALUES (?, 0, 0, 0.1, 0.1, 0.9, x'00')",
+                          arguments: [b])
+        }
+        #expect(try lc(b) == "p")
+        // a photo without a clip never has a category
+        try db.writer.write { try $0.execute(sql: "DELETE FROM motion WHERE assetId = ?", arguments: [a]) }
+        #expect(try lc(a) == nil)
+    }
+
+    @Test func unreadableClipThrows() throws {
+        let f = Fixtures.tempDir().appendingPathComponent("x.mov")
+        try Data("not a movie".utf8).write(to: f)
+        #expect(throws: (any Error).self) { try LiveAnalysis.analyze(clip: f) }
+    }
+}
