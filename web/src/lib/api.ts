@@ -6,7 +6,7 @@ export type ImageFmt = 'heic' | 'jpeg';
 /** API contract version this client was built against. Must equal the server's `apiVersion`; otherwise the app must update. */
 export const CLIENT_API_VERSION = 8;
 /** Catalog payload format this client understands. */
-export const CATALOG_FORMAT = 11;
+export const CATALOG_FORMAT = 12;
 
 /** Called with the server's API version from every response. */
 let versionListener: ((serverApi: number, updateRequired: boolean) => void) | undefined;
@@ -65,6 +65,8 @@ export interface CatalogAsset {
 	arc?: boolean;
 	/** a Live Photo kept as a still (it has no `live` then): the movie stays in its source, exports leave it out */
 	st?: boolean;
+	/** a video's codec (h264, hevc, vp9…), lower case; absent for photos and when unknown */
+	vc?: string;
 }
 
 /** A date change for several photos: the instant moves by `shift` seconds; with `tzOffset` they get

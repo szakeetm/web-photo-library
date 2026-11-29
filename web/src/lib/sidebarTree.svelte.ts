@@ -7,6 +7,8 @@ interface Saved {
 	albums: boolean;
 	folders: boolean;
 	open: number[];
+	/** expanded filter subgroups (e.g. "videos", "videos:codec") */
+	sub?: string[];
 }
 
 class SidebarTree {
@@ -14,6 +16,7 @@ class SidebarTree {
 	albums = $state(true);
 	folders = $state(true);
 	private open = $state(new Set<number>());
+	private sub = $state(new Set<string>());
 
 	constructor() {
 		if (typeof localStorage === 'undefined') return;
@@ -24,6 +27,7 @@ class SidebarTree {
 				this.albums = s.albums ?? true;
 				this.folders = s.folders ?? true;
 				this.open = new Set(s.open ?? []);
+				this.sub = new Set(s.sub ?? []);
 			}
 		} catch {
 			/* start fresh */
@@ -31,7 +35,7 @@ class SidebarTree {
 	}
 
 	private save() {
-		const s: Saved = { filters: this.filters, albums: this.albums, folders: this.folders, open: [...this.open] };
+		const s: Saved = { filters: this.filters, albums: this.albums, folders: this.folders, open: [...this.open], sub: [...this.sub] };
 		localStorage.setItem(KEY, JSON.stringify(s));
 	}
 
@@ -44,6 +48,18 @@ class SidebarTree {
 		if (next.has(folderId)) next.delete(folderId);
 		else next.add(folderId);
 		this.open = next;
+		this.save();
+	}
+
+	isSubOpen(key: string) {
+		return this.sub.has(key);
+	}
+
+	toggleSub(key: string) {
+		const next = new Set(this.sub);
+		if (next.has(key)) next.delete(key);
+		else next.add(key);
+		this.sub = next;
 		this.save();
 	}
 

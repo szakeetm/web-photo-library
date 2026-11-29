@@ -38,10 +38,12 @@ public struct CatalogAsset: Codable, Sendable, Equatable {
     public var arc: Bool? = nil
     /// True for a Live Photo kept as a still (it then has no `live`); absent otherwise.
     public var st: Bool? = nil
+    /// A video's codec (h264, hevc, vp9…); absent for photos and when unknown.
+    public var vc: String? = nil
 }
 
 /// Version of the catalog payload. Clients keeping an offline replica discard it when this changes.
-public let catalogFormat = 11
+public let catalogFormat = 12
 
 public struct CatalogSnapshot: Codable, Sendable {
     public var format = catalogFormat
@@ -159,7 +161,7 @@ public final class CatalogService: Sendable {
         }
         let rows = try Row.fetchAll(d, sql: """
             SELECT a.id, a.width, a.height, a.takenAt, a.tzOffset, a.favorite, a.archived, a.stillOnly, a.blurhash, a.editVersion, a.mediaFlags, a.addedAt,
-                   a.lat, a.lon, a.placeId, a.kind, a.duration, a.dateSource = 'photos' AS pd,
+                   a.lat, a.lon, a.placeId, a.kind, a.duration, a.videoCodec, a.dateSource = 'photos' AS pd,
                    EXISTS (SELECT 1 FROM motion m WHERE m.assetId = a.id) AS live,
                    EXISTS (SELECT 1 FROM meta_edit me WHERE me.assetId = a.id) AS md,
                    (SELECT vt.start || ',' || vt."end" FROM video_trim vt WHERE vt.assetId = a.id) AS trim,
@@ -189,7 +191,8 @@ public final class CatalogService: Sendable {
                                     ad: (r["addedAt"] as Date?).map { Int($0.timeIntervalSince1970) },
                                     tr: (r["trim"] as String?).map { $0.split(separator: ",").compactMap { Double($0) }.map { ($0 * 100).rounded() / 100 } },
                                     arc: (r["archived"] as Bool) ? true : nil,
-                                    st: (r["live"] as Bool) && (r["stillOnly"] as Bool) ? true : nil)
+                                    st: (r["live"] as Bool) && (r["stillOnly"] as Bool) ? true : nil,
+                                    vc: (r["kind"] as String) == "video" ? (r["videoCodec"] as String?)?.lowercased() : nil)
         }
     }
 

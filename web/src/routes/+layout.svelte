@@ -5,7 +5,8 @@
 	import { page, updated } from '$app/state';
 	import Icon from '#lib/components/Icon.svelte';
 	import { app } from '#lib/state.svelte.ts';
-	import { gridView, type ViewFilter } from '#lib/gridView.svelte.ts';
+	import { gridView, VIDEO_SIZES, videoSizeKey, type ViewFilter } from '#lib/gridView.svelte.ts';
+	import { codecLabel } from '#lib/video.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { pins } from '#lib/pins.svelte.ts';
 	import { applyUpdate, registerServiceWorker } from '#lib/sw.ts';
@@ -85,6 +86,31 @@
 			{ f: 'screenshots' as ViewFilter, label: 'Screenshots', icon: 'photos', show: app.index.screenshots.length > 0 }
 		].filter((l) => l.show)
 	);
+	/** The sidebar's Videos subcategories: by codec (most videos first) and by size class, with counts. */
+	const videoGroups = $derived.by(() => {
+		const codecs = new Map<string, number>();
+		const sizes = new Map<string, number>();
+		for (const a of app.index.videos) {
+			const c = a.vc ?? 'unknown';
+			codecs.set(c, (codecs.get(c) ?? 0) + 1);
+			const s = videoSizeKey(a);
+			sizes.set(s, (sizes.get(s) ?? 0) + 1);
+		}
+		return [
+			{
+				key: 'videos:codec',
+				label: 'By codec',
+				items: [...codecs]
+					.sort((x, y) => y[1] - x[1])
+					.map(([c, n]) => ({ f: `vcodec:${c}` as ViewFilter, label: c === 'unknown' ? 'Unknown' : codecLabel(c), n }))
+			},
+			{
+				key: 'videos:size',
+				label: 'By size',
+				items: VIDEO_SIZES.filter((s) => sizes.has(s.key)).map((s) => ({ f: `vsize:${s.key}` as ViewFilter, label: s.label, n: sizes.get(s.key)! }))
+			}
+		];
+	});
 	const onLibrary = $derived(page.url.pathname === '/');
 	const libraryFilter = $derived(onLibrary && gridView.enabled ? gridView.filter : 'all');
 
@@ -237,9 +263,36 @@
 		{@render groupHead('filters', null, 'Filters')}
 		{#if sidebarTree.filters}
 			{#each filterLinks as l (l.f)}
-				<a href="/" class:active={libraryFilter === l.f} onclick={(e) => showLibrary(l.f, e)}
-					><Icon name={l.icon} size={20} /> {l.label}</a
-				>
+				{#if l.f === 'videos' && app.index.videos.length}
+					{@const vOpen = sidebarTree.isSubOpen('videos')}
+					<div class="subrow">
+						<a href="/" class:active={libraryFilter === l.f} onclick={(e) => showLibrary(l.f, e)}
+							><Icon name={l.icon} size={20} /> {l.label}</a
+						>
+						<button class="twisty" class:open={vOpen} aria-expanded={vOpen} aria-label={vOpen ? 'Collapse Videos' : 'Expand Videos'}
+							onclick={() => sidebarTree.toggleSub('videos')}><Icon name="chevron" size={11} /></button
+						>
+					</div>
+					{#if vOpen}
+						{#each videoGroups as g (g.key)}
+							{@const gOpen = sidebarTree.isSubOpen(g.key)}
+							<button class="subhead" aria-expanded={gOpen} onclick={() => sidebarTree.toggleSub(g.key)}
+								><span class="twisty" class:open={gOpen}><Icon name="chevron" size={10} /></span>{g.label}</button
+							>
+							{#if gOpen}
+								{#each g.items as it (it.f)}
+									<a class="leaf" href="/" class:active={libraryFilter === it.f} onclick={(e) => showLibrary(it.f, e)}
+										><span>{it.label}</span><span class="badge">{it.n.toLocaleString()}</span></a
+									>
+								{/each}
+							{/if}
+						{/each}
+					{/if}
+				{:else}
+					<a href="/" class:active={libraryFilter === l.f} onclick={(e) => showLibrary(l.f, e)}
+						><Icon name={l.icon} size={20} /> {l.label}</a
+					>
+				{/if}
 			{/each}
 		{/if}
 		{@render groupHead('albums', '/albums', 'Albums')}
@@ -605,6 +658,40 @@
 		.sidebar .grouplink.active {
 			background: none;
 			color: var(--fg);
+		}
+		/* Videos and its subcategories (By codec / By size, then the codecs and size classes) */
+		.subrow {
+			display: flex;
+			align-items: center;
+		}
+		.subrow a {
+			flex: 1;
+			min-width: 0;
+		}
+		.subrow .twisty {
+			margin-right: 6px;
+		}
+		.subhead {
+			display: flex;
+			align-items: center;
+			gap: 2px;
+			width: 100%;
+			padding: 4px 10px 4px 26px;
+			border: none;
+			background: none;
+			font: inherit;
+			font-size: 13px;
+			color: var(--fg-secondary);
+			text-align: left;
+			cursor: pointer;
+		}
+		.subhead .twisty {
+			width: 16px;
+			height: 16px;
+		}
+		.sidebar a.leaf {
+			padding: 5px 10px 5px 50px;
+			font-size: 13px;
 		}
 		.twisty {
 			width: 20px;

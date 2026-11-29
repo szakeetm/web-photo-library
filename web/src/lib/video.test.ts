@@ -30,6 +30,9 @@ describe('codecLabel', () => {
 		expect(codecLabel('hevc')).toBe('HEVC');
 		expect(codecLabel('vp9')).toBe('VP9');
 		expect(codecLabel('mjpeg')).toBe('MJPEG');
+		expect(codecLabel('jpeg')).toBe('MJPEG');
+		expect(codecLabel('mp4v')).toBe('MPEG-4');
+		expect(codecLabel('h263')).toBe('H.263');
 	});
 });
 

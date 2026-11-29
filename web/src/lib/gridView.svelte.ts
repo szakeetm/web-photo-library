@@ -2,17 +2,20 @@
 // the title bar shows the menu. Both are kept per page for the browser session; a page with an order
 // of its own (`SortPolicy`) opens with it in a new session, or with the one remembered on the device.
 import type { CatalogAsset } from './api';
+import { codecLabel } from './video';
 import { groupByMonth, localTime, monthLabel } from './dates';
 import type { Section } from './gridLayout';
 
-export type ViewFilter = 'all' | 'favorites' | 'photos' | 'videos' | 'live' | 'edited' | 'screenshots' | 'selfies' | 'portraits';
+export type BaseFilter = 'all' | 'favorites' | 'photos' | 'videos' | 'live' | 'edited' | 'screenshots' | 'selfies' | 'portraits';
+/** Videos by codec (`vcodec:hevc`, `vcodec:unknown`) or by size class (`vsize:fhd`): the desktop sidebar's Videos subcategories. */
+export type ViewFilter = BaseFilter | `vcodec:${string}` | `vsize:${string}`;
 export type ViewSort = 'newest' | 'oldest' | 'added';
 
 export const MF_SCREENSHOT = 1;
 export const MF_SELFIE = 2;
 export const MF_PORTRAIT = 4;
 
-export const FILTERS: { key: ViewFilter; label: string }[] = [
+export const FILTERS: { key: BaseFilter; label: string }[] = [
 	{ key: 'all', label: 'All Items' },
 	{ key: 'favorites', label: 'Favourites' },
 	{ key: 'photos', label: 'Photos' },
@@ -30,11 +33,38 @@ export const SORTS: { key: ViewSort; label: string }[] = [
 	{ key: 'added', label: 'Recently Added' }
 ];
 
+/** Video size classes by the long side, so portrait and landscape fall in the same class. */
+export const VIDEO_SIZES: { key: string; label: string; min: number }[] = [
+	{ key: '4k', label: '4K', min: 3840 },
+	{ key: '2.7k', label: '2.7K', min: 2560 },
+	{ key: 'fhd', label: 'Full HD', min: 1900 },
+	{ key: 'hd', label: 'HD', min: 1280 },
+	{ key: 'sd', label: 'SD', min: 640 },
+	{ key: 'low', label: 'Low', min: 0 }
+];
+
+export function videoSizeKey(a: CatalogAsset): string {
+	const long = Math.max(a.w, a.h);
+	return (VIDEO_SIZES.find((s) => long >= s.min) ?? VIDEO_SIZES[VIDEO_SIZES.length - 1]).key;
+}
+
+/** "Videos · HEVC", "Videos · Full HD", or a plain filter's name. */
+export function filterLabel(f: ViewFilter): string {
+	if (f.startsWith('vcodec:')) {
+		const c = f.slice(7);
+		return `Videos · ${c === 'unknown' ? 'Unknown codec' : codecLabel(c)}`;
+	}
+	if (f.startsWith('vsize:')) return `Videos · ${VIDEO_SIZES.find((s) => s.key === f.slice(6))?.label ?? f.slice(6)}`;
+	return FILTERS.find((x) => x.key === f)?.label ?? f;
+}
+
 /** Edited in any way: pixels, the date, or a video trim. */
 export const isEdited = (a: CatalogAsset) => a.ev > 0 || a.md === true || a.tr != null;
 
 export function matches(a: CatalogAsset, f: ViewFilter): boolean {
-	switch (f) {
+	if (f.startsWith('vcodec:')) return a.dur != null && (a.vc ?? 'unknown') === f.slice(7);
+	if (f.startsWith('vsize:')) return a.dur != null && videoSizeKey(a) === f.slice(6);
+	switch (f as BaseFilter) {
 		case 'all':
 			return true;
 		case 'favorites':

@@ -14,7 +14,10 @@ export function isStreamedMedia(pathname: string): boolean {
 
 /** Display name of a probed codec ("h264" → "H.264"). */
 export function codecLabel(codec: string): string {
-	const names: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', vp8: 'VP8', vp9: 'VP9', av1: 'AV1', mpeg4: 'MPEG-4', prores: 'ProRes' };
+	const names: Record<string, string> = {
+		h264: 'H.264', hevc: 'HEVC', vp8: 'VP8', vp9: 'VP9', av1: 'AV1', mpeg4: 'MPEG-4', mp4v: 'MPEG-4', prores: 'ProRes',
+		h263: 'H.263', jpeg: 'MJPEG', dmb1: 'MJPEG (OpenDML)'
+	};
 	return names[codec.toLowerCase()] ?? codec.toUpperCase();
 }
 

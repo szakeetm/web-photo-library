@@ -43,3 +43,15 @@ import GRDB
         #expect(e?.live == nil && e?.st == nil)
     }
 }
+
+@Suite struct CatalogCodecTests {
+    /// Videos carry their codec in the catalog (for the Videos › By codec filter); photos don't.
+    @Test func videoCodecInCatalog() throws {
+        let (db, _, ids) = try ExportPlanTests().setup()
+        let photo = ids["A/a.jpg"]!, video = ids["B/a.jpg"]!
+        try db.writer.write { try $0.execute(sql: "UPDATE asset SET kind = 'video', duration = 3, videoCodec = 'HEVC' WHERE id = ?", arguments: [video]) }
+        let cat = try db.writer.read { try CatalogService.catalogAssets($0, ids: [photo, video]) }
+        #expect(cat.first { $0.id == video }?.vc == "hevc")
+        #expect(cat.first { $0.id == photo }?.vc == nil)
+    }
+}

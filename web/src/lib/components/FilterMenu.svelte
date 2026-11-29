@@ -7,6 +7,8 @@
 	let root: HTMLElement;
 
 	const sort = $derived(gridView.sort ?? gridView.natural);
+	/** A Videos subcategory (sidebar) shows as Videos here. */
+	const shown = $derived(gridView.filter.startsWith('vcodec:') || gridView.filter.startsWith('vsize:') ? 'videos' : gridView.filter);
 
 	function pickFilter(f: ViewFilter) {
 		gridView.set(f, gridView.sort);
@@ -50,8 +52,8 @@
 			{/if}
 			<div class="group">Show</div>
 			{#each FILTERS as f (f.key)}
-				<button role="menuitemradio" aria-checked={gridView.filter === f.key} onclick={() => pickFilter(f.key)}>
-					<span class="check">{gridView.filter === f.key ? '✓' : ''}</span>{f.label}
+				<button role="menuitemradio" aria-checked={shown === f.key} onclick={() => pickFilter(f.key)}>
+					<span class="check">{shown === f.key ? '✓' : ''}</span>{f.label}
 				</button>
 			{/each}
 		</div>

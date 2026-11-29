@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { CatalogAsset } from './api';
-import { applyView, GridView, matches, naturalOrder } from './gridView.svelte';
+import { applyView, filterLabel, GridView, matches, naturalOrder, videoSizeKey } from './gridView.svelte';
 
 const mk = (id: string, t: string, extra: Partial<CatalogAsset> = {}): CatalogAsset => ({
 	id,
@@ -132,5 +132,29 @@ describe('page orders', () => {
 		const w = new GridView();
 		w.attach('/favorites', true);
 		expect(w.sort).toBe('oldest');
+	});
+});
+
+describe('video subcategories', () => {
+	const portrait = mk('p', '2024-01-01T00:00:00Z', { dur: 5, w: 1080, h: 1920, vc: 'hevc' });
+	const landscape = mk('l', '2024-01-01T00:00:00Z', { dur: 5, w: 1920, h: 1080, vc: 'h264' });
+	const tiny = mk('t', '2024-01-01T00:00:00Z', { dur: 5, w: 320, h: 240 });
+	const photo = mk('x', '2024-01-01T00:00:00Z', { w: 4032, h: 3024 });
+
+	it('sorts sizes by the long side, so orientation does not matter', () => {
+		expect(videoSizeKey(portrait)).toBe('fhd');
+		expect(videoSizeKey(landscape)).toBe('fhd');
+		expect(videoSizeKey(tiny)).toBe('low');
+		expect(matches(portrait, 'vsize:fhd') && matches(landscape, 'vsize:fhd')).toBe(true);
+		expect(matches(photo, 'vsize:4k')).toBe(false); // photos are never in a video subcategory
+	});
+
+	it('filters by codec, unknown included', () => {
+		expect(matches(portrait, 'vcodec:hevc')).toBe(true);
+		expect(matches(landscape, 'vcodec:hevc')).toBe(false);
+		expect(matches(tiny, 'vcodec:unknown')).toBe(true);
+		expect(filterLabel('vcodec:hevc')).toBe('Videos · HEVC');
+		expect(filterLabel('vsize:fhd')).toBe('Videos · Full HD');
+		expect(filterLabel('videos')).toBe('Videos');
 	});
 });

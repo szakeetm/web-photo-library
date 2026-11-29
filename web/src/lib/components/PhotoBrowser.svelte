@@ -3,7 +3,7 @@
 	import { pushState, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import type { Section } from '#lib/gridLayout.ts';
-	import { applyView, FILTERS, gridView, naturalOrder, SORTS, type SortPolicy } from '#lib/gridView.svelte.ts';
+	import { applyView, filterLabel as nameOfFilter, gridView, naturalOrder, SORTS, type SortPolicy } from '#lib/gridView.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { Selection, SELECT_ALL_MAX, selectAllRefused } from '#lib/selection.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
@@ -46,7 +46,7 @@
 	const stillMarks = $derived(page.url.pathname === '/live' || (!trash && gridView.enabled && gridView.filter === 'live'));
 	const filterLabel = $derived(
 		[
-			gridView.filter !== 'all' ? FILTERS.find((f) => f.key === gridView.filter)?.label : '',
+			gridView.filter !== 'all' ? nameOfFilter(gridView.filter) : '',
 			(gridView.sort ?? gridView.natural) !== gridView.baseline ? SORTS.find((s) => s.key === (gridView.sort ?? gridView.natural))?.label : ''
 		]
 			.filter(Boolean)
