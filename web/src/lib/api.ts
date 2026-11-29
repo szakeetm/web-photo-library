@@ -629,6 +629,14 @@ export interface VideoStatus {
 	error?: string;
 }
 
+/** A video's converted copy, as the server describes it. */
+export interface ConvertedInfo {
+	codec: string;
+	w: number;
+	h: number;
+	size: number;
+}
+
 /** Library-wide "convert all videos" job. */
 export interface ConvertAllState {
 	state: 'idle' | 'running' | 'paused';
@@ -693,7 +701,11 @@ export const api = {
 				if ((e as Error).name === 'AbortError') throw e;
 				return null;
 			}),
-	videoConverted: (id: string) => call<{ converted?: boolean }>(videoStatusUrl(id)).then((r) => r.converted === true),
+	/** The converted copy, if any: its codec, display size and bytes (info is null from an older server). */
+	videoConverted: (id: string) =>
+		call<{ converted?: boolean; convertedInfo?: ConvertedInfo }>(`/api/assets/${id}/video/status?info=1`).then((r) =>
+			r.converted === true ? (r.convertedInfo ?? null) : false
+		),
 	videos: () => call<ConvertAllState>('/api/videos'),
 	convertAll: () => call<ConvertAllState>('/api/videos/convert-all', { method: 'POST' }),
 	pauseConversion: () => call<ConvertAllState>('/api/videos/pause', { method: 'POST' }),

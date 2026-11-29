@@ -9,7 +9,10 @@ extension APIRoutes {
         let status: VideoStatus
         /// A converted copy exists (the original needed one), downloadable from `/video/download`.
         var converted: Bool? = nil
+        /// `?info=1`: the converted copy's codec, display size and bytes (for the download sheet).
+        var convertedInfo: FileInfo? = nil
     }
+    struct FileInfo: Encodable { let codec: String; let w: Int; let h: Int; let size: Int64 }
 
     /// `/video` and `/motion` URLs are unversioned (the file behind them can change, e.g. a re-converted
     /// preview), so they are cached briefly and revalidated by ETag.
@@ -57,8 +60,16 @@ extension APIRoutes {
         api.get("assets/:id/video/status") { req, ctx in
             guard let id = validId(ctx), try services.catalog.kind(id: id) == "video" else { throw HTTPError(.notFound) }
             let plan = try services.catalog.record(id: id)?.servePlan
-            let converted = plan == "preview" && FileManager.default.fileExists(atPath: videos.previewURL(id: id).path)
-            return try json(StatusBody(status: videos.status(id: id, h264: Self.wantsH264(req)), converted: converted))
+            let preview = videos.previewURL(id: id)
+            let converted = plan == "preview" && FileManager.default.fileExists(atPath: preview.path)
+            var info: FileInfo? = nil
+            if converted, req.uri.queryParameters.get("info") == "1" {
+                let size = ((try? FileManager.default.attributesOfItem(atPath: preview.path)[.size]) as? NSNumber)?.int64Value ?? 0
+                if let p = try await blocking({ VideoProbe.probe(url: preview) }) {
+                    info = FileInfo(codec: p.codec, w: p.width, h: p.height, size: size)
+                }
+            }
+            return try json(StatusBody(status: videos.status(id: id, h264: Self.wantsH264(req)), converted: converted, convertedInfo: info))
         }
 
         // The converted copy as a download (only for videos that needed one).

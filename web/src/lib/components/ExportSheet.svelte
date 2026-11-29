@@ -3,7 +3,7 @@
 	// converted copy. Phones get the share sheet (needs a fresh tap once the file is ready); desktops
 	// download. Videos download as links (they can be hundreds of MB), except in an iOS Home Screen app,
 	// where any download traps the app: there they are read into memory for the share sheet too.
-	import { api, CLIENT_API_VERSION, exportUrl, originalUrl, videoDownloadUrl, type CatalogAsset } from '#lib/api.ts';
+	import { api, CLIENT_API_VERSION, exportUrl, originalUrl, videoDownloadUrl, type CatalogAsset, type ConvertedInfo } from '#lib/api.ts';
 	import { iosStandalone, isIOS, saveBlob } from '#lib/download.ts';
 
 	let { asset, onClose }: { asset: CatalogAsset; onClose: () => void } = $props();
@@ -26,8 +26,8 @@
 	/** Bytes received / expected while preparing (null when the size isn't known). */
 	let received = $state(0);
 	let expected = $state<number | null>(null);
-	/** A converted copy of the video exists. */
-	let converted = $state(false);
+	/** The video's converted copy: false when there is none, null when it exists but the server doesn't describe it. */
+	let converted = $state<ConvertedInfo | null | false>(false);
 
 	$effect(() => {
 		if (asset.dur == null) return;
@@ -38,6 +38,18 @@
 	const convertedName = $derived(asset.name.replace(/\.[^.]*$/, '') + '-converted.mp4');
 	const fraction = $derived(expected ? Math.min(1, received / expected) : null);
 	const mb = (n: number) => (n >= 10e6 ? (n / 1e6).toFixed(0) : (n / 1e6).toFixed(1)) + ' MB';
+	const size = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : mb(n));
+	const codecNames: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1', prores: 'ProRes', mpeg4: 'MPEG-4', mjpeg: 'Motion JPEG' };
+	/** "HEVC · 3840×2160 · 412 MB", leaving out what isn't known. */
+	function details(codec: string | undefined, w: number, h: number, bytes: number | undefined) {
+		return [
+			codec ? (codecNames[codec] ?? codec.toUpperCase()) : null,
+			w > 0 && h > 0 ? `${w}×${h}` : null,
+			bytes ? size(bytes) : null,
+		].filter(Boolean).join(' · ');
+	}
+	const originalDetails = $derived(details(asset.vc, asset.w, asset.h, asset.sz));
+	const convertedDetails = $derived(converted ? details(converted.codec, converted.w, converted.h, converted.size) : '');
 
 	function filename(res: Response, fallback: string) {
 		const cd = res.headers.get('content-disposition') ?? '';
@@ -142,19 +154,23 @@
 			<!-- Videos can be hundreds of MB: let the browser download them instead of reading them into memory. -->
 			<a class="opt" href={originalUrl(asset.id)} download={asset.name} onclick={onClose}>
 				Original <span>unchanged file</span>
+				{#if originalDetails}<span class="info">{originalDetails}</span>{/if}
 			</a>
-			{#if converted}
+			{#if converted !== false}
 				<a class="opt" href={videoDownloadUrl(asset.id)} download={convertedName} onclick={onClose}>
-					Converted <span>MP4 (HEVC), for Apple devices, phones and most PCs</span>
+					Converted <span>MP4, for Apple devices, phones and most PCs</span>
+					{#if convertedDetails}<span class="info">{convertedDetails}</span>{/if}
 				</a>
 			{/if}
 		{:else if isVideo}
 			<button class="opt" onclick={() => prepare(originalUrl(asset.id), asset.name)}>
 				Original <span>unchanged file</span>
+				{#if originalDetails}<span class="info">{originalDetails}</span>{/if}
 			</button>
-			{#if converted}
+			{#if converted !== false}
 				<button class="opt" onclick={() => prepare(videoDownloadUrl(asset.id), convertedName)}>
-					Converted <span>MP4 (HEVC), for Apple devices, phones and most PCs</span>
+					Converted <span>MP4, for Apple devices, phones and most PCs</span>
+					{#if convertedDetails}<span class="info">{convertedDetails}</span>{/if}
 				</button>
 			{/if}
 		{:else}
@@ -257,6 +273,9 @@
 		font-weight: 400;
 		font-size: 12px;
 		color: var(--fg-secondary);
+	}
+	.opt span.info {
+		font-variant-numeric: tabular-nums;
 	}
 	.bar {
 		height: 4px;
