@@ -109,7 +109,7 @@ public struct LocalOriginalStore: OriginalStore {
             guard let source = try? RemoteSources.source(root: root, settings) else { continue }
             do {
                 try rclone.copyFiles(files.map(\.rel), from: source.path, to: RemoteSources.mirror(root, dataDir: dataDir).path,
-                                     transfers: 16, isCancelled: isCancelled)
+                                     transfers: 32, isCancelled: isCancelled)
             } catch {
                 FileHandle.standardError.write(Data("Could not prefetch \(files.count) files from \(source.path): \(error)\n".utf8))
             }

@@ -237,10 +237,12 @@ public final class JobRunner: @unchecked Sendable {
                     scanner.status = { [self] text in update(id) { $0.detail = text } }
                     defer { update(id) { $0.detail = nil } }
                     do {
+                        let mirror = RemoteSources.mirror(name, dataDir: dataDir)
                         let r = try scanner.detectChanges(progress: progressReporter(id, phase: "remote:\(name)"), isCancelled: cancelled) { made in
                             parallelFor(made.count, workers: self.workerCount) { i in
                                 try? self.render(assetId: made[i].id, source: made[i].url, store: store)
                             }
+                            self.analyzeLiveWhileHere(made.map(\.id), root: name, mirror: mirror, isCancelled: cancelled)
                         }
                         total.merge(r)
                         try? settings.recordScan(SourceScan(root: name, report: r, note: r.errors.first))
@@ -330,7 +332,11 @@ public final class JobRunner: @unchecked Sendable {
         if !queued { enqueue(.faces) }
     }
 
+    /// Inside a test runner: XCTest loads the tests as a bundle; Swift Testing's runner
+    /// (swiftpm-testing-helper) only loads the binary and names it in its arguments.
     static let underTests = Bundle.allBundles.contains { $0.bundlePath.hasSuffix(".xctest") }
+        || ProcessInfo.processInfo.arguments.contains { $0.contains(".xctest") }
+        || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     /// Queues Analyse photos when photos are waiting for it.
     public func enqueueObjectsIfNeeded() {
@@ -342,6 +348,27 @@ public final class JobRunner: @unchecked Sendable {
         if !queued { enqueue(.objects) }
     }
 
+    /// The Live Photos among a remote scan's batch, analysed while their clips are on this Mac, so an
+    /// import doesn't fetch them twice (when Live Photo analysis is on). A clip in another batch, or
+    /// one that can't be read, is left to the Live Photo analysis job.
+    func analyzeLiveWhileHere(_ ids: [String], root: String, mirror: URL, isCancelled: () -> Bool) {
+        guard !Self.underTests, !ids.isEmpty, (try? settings.get(.liveAnalysisEnabled)) ?? true else { return }
+        let clips = (try? db.writer.read { d in
+            try MotionRow.filter(ids.contains(Column("assetId")) && Column("root") == root).fetchAll(d)
+                .filter { m in try Int.fetchOne(d, sql: "SELECT version FROM live_analysis WHERE assetId = ?", arguments: [m.assetId]) ?? -1 < LiveAnalysis.version }
+        }) ?? []
+        for m in clips {
+            if isCancelled() { return }
+            let url = mirror.appendingPathComponent(m.relPath)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            autoreleasepool {
+                if let f = try? LiveAnalysis.analyze(clip: url) {
+                    try? db.writer.write { try LiveAnalysis.store($0, assetId: m.assetId, findings: f) }
+                }
+            }
+        }
+    }
+
     /// Queues Live Photo analysis when it is on and clips are waiting for it.
     public func enqueueLiveAnalysisIfNeeded() {
         guard !Self.underTests, (try? settings.get(.liveAnalysisEnabled)) ?? true else { return }
@@ -351,9 +378,10 @@ public final class JobRunner: @unchecked Sendable {
     }
 
     /// Clips per run of the Live Photo analysis; then it queues itself again behind other jobs.
-    static let liveBatch = 400
-    /// Clips fetched from remote sources at once, ahead of analysing them.
-    static let liveFetchChunk = 24
+    static let liveBatch = 1200
+    /// Clips fetched from remote sources in one go (like a scan's batches: 400 files, 32 transfers);
+    /// the next chunk downloads while this one is analysed.
+    static let liveFetchChunk = 400
 
     /// Analyses up to `liveBatch` Live Photo clips (one at a time, see LiveAnalysis.analyze); clips on
     /// remote sources are fetched ahead in chunks. Progress is over all Live Photos, so it reads the
@@ -367,17 +395,28 @@ public final class JobRunner: @unchecked Sendable {
         let report = progressReporter(id, phase: "live")
         report(done0, total)
         var done = 0, failed = 0
-        for start in stride(from: 0, to: ids.count, by: Self.liveFetchChunk) {
-            if isCancelled() { break }
-            let chunk = Array(ids[start..<min(start + Self.liveFetchChunk, ids.count)])
-            // clips on remote sources: fetched together (parallel transfers), skipping those already here
+        let chunks = stride(from: 0, to: ids.count, by: Self.liveFetchChunk).map { Array(ids[$0..<min($0 + Self.liveFetchChunk, ids.count)]) }
+        // clips on remote sources: a chunk fetched together (parallel transfers, skipping those already
+        // here), in the background, so the next chunk downloads while this one is analysed
+        let fetchQueue = DispatchQueue(label: "photo.live.fetch", qos: .utility)
+        func fetch(_ chunk: [String]) -> DispatchGroup {
+            let g = DispatchGroup()
             let remote = (try? db.writer.read { try MotionRow.filter(keys: chunk).fetchAll($0) })?
                 .filter { RemoteSources.isRemote($0.root) }.map(\.assetId) ?? []
-            if !remote.isEmpty {
+            guard !remote.isEmpty else { return g }
+            fetchQueue.async(group: g) { catalog.originals.prefetch(ids: [], motionIds: remote, isCancelled: isCancelled) }
+            return g
+        }
+        var next = chunks.first.map(fetch)
+        defer { next?.wait() }   // never leave a download running behind the job
+        for (i, chunk) in chunks.enumerated() {
+            if isCancelled() { break }
+            if let g = next, g.wait(timeout: .now()) == .timedOut {
                 update(id) { $0.detail = "Fetching Live Photo clips from the remote source" }
-                catalog.originals.prefetch(ids: [], motionIds: remote, isCancelled: isCancelled)
+                g.wait()
                 update(id) { $0.detail = nil }
             }
+            next = i + 1 < chunks.count ? fetch(chunks[i + 1]) : nil
             for assetId in chunk {
                 if isCancelled() { break }
                 InteractiveWork.yield()
