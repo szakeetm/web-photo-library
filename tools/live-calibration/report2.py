@@ -70,6 +70,11 @@ parts = [
             smallest_faces, "C"),
     section("D. Would be made still, far from the line", f"10 random of the other {len(static) - 20}", far_static, "D"),
 ]
+labels = {f"A-{i + 1}": c["id"] for i, c in enumerate(static[:20])}
+labels |= {f"B-{i + 1}": c["id"] for i, c in enumerate(lively)}
+labels |= {f"C-{i + 1}": c["id"] for i, c in enumerate(smallest_faces)}
+labels |= {f"D-{i + 1}": c["id"] for i, c in enumerate(far_static)}
+json.dump(labels, open(out_path.rsplit("/", 1)[0] + "/labels2.json", "w"))
 open(out_path, "w").write(f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>Live Photo calibration, round 2</title>
 <style>
