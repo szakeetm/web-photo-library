@@ -18,6 +18,7 @@
 	import { cachedClip, hasClip, motionKey, storeClip } from '#lib/imageCache.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { livePrefetch } from '#lib/livePrefetch.svelte.ts';
+	import { liveNotice } from '#lib/liveNotice.svelte.ts';
 
 	const PREFETCH_DELAY_MS = 500;
 
@@ -88,23 +89,9 @@
 		};
 	});
 
-	/** After a toggle, a label next to the badge says what happened; it fades after a moment. */
-	let notice = $state<string | null>(null);
+	/** After a toggle, a label next to the badge says what happened (liveNotice); it fades after a moment. */
+	const notice = $derived(liveNotice.current?.id === asset.id ? liveNotice.current : null);
 	let badgeW = $state(52);
-	let was: { id: string; off: boolean } | undefined;
-	$effect(() => {
-		const now = { id: asset.id, off };
-		const before = was;
-		was = now;
-		// first showing, another photo, or no change
-		if (!before || before.id !== now.id || before.off === now.off) return;
-		notice = now.off ? 'Turned still' : 'Live again';
-		const t = setTimeout(() => (notice = null), 2200);
-		return () => {
-			clearTimeout(t);
-			notice = null;
-		};
-	});
 
 	/** The clip is being downloaded. */
 	const loading = $derived(armed && !ready && !failed && online);
@@ -294,7 +281,7 @@
 			{#if !off}LIVE{/if}
 		</button>
 		{#if notice}
-			{#key notice}<div class="live-notice" role="status">{notice}</div>{/key}
+			{#key notice.n}<div class="live-notice" role="status">{notice.text}</div>{/key}
 		{/if}
 	{/if}
 </div>

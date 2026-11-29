@@ -12,6 +12,7 @@
 	import { captureLabel, isoLabel, offsetLabel, isoDateTime } from '#lib/dates.ts';
 	import { app, setFavorite, setArchived, setStill, rotatePhotos, pendingTurns, deletePhotos, restoreFromTrash, deleteForever, mayChange, pendingOps, queued, reportError } from '#lib/state.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
+	import { liveNotice } from '#lib/liveNotice.svelte.ts';
 	import { page } from '$app/state';
 	import { deleteFlow, deleteKey } from '#lib/deleteFlow.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
@@ -373,7 +374,8 @@
 	function toggleStill() {
 		if (!asset || !(asset.live || asset.st) || !mayChange([asset.id])) return;
 		const next = !asset.st;
-		setStill([asset.id], next).catch((e) => reportError(e)); // the badge says what happened
+		setStill([asset.id], next).catch((e) => reportError(e));
+		liveNotice.show(asset.id, next); // said next to the badge
 	}
 
 	function toggleFavorite() {
