@@ -126,6 +126,7 @@
 {#if !trash && gridView.enabled && gridView.active}
 	<div class="viewchip">
 		<span>{filterLabel}</span>
+		{#if gridView.filter !== 'all'}<span class="count" title="Matching this filter">{ids.length.toLocaleString()}</span>{/if}
 		<button class="icon-btn" aria-label="Show all" title="Show all" onclick={() => gridView.set('all', null)}><Icon name="close" size={14} /></button>
 	</div>
 	{#if ids.length === 0 && sections.some((s) => s.items.length)}
@@ -154,6 +155,15 @@
 		font-weight: 600;
 		color: var(--accent);
 		background: color-mix(in srgb, var(--accent) 14%, transparent);
+	}
+	/* how many match the filter (the title bar keeps the whole view's count) */
+	.viewchip .count {
+		margin-left: 6px;
+		padding: 0 7px;
+		border-radius: 999px;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+		background: color-mix(in srgb, var(--accent) 16%, transparent);
 	}
 	.viewchip .icon-btn {
 		padding: 4px;
