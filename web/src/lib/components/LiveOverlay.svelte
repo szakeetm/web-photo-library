@@ -402,15 +402,11 @@
 		pointer-events: none;
 		animation: live-notice 2.2s both;
 	}
+	/* No fade-in: the toggle's catalog update can hold the first frames back, so it shows at full strength at once. */
 	@keyframes live-notice {
-		0% {
-			opacity: 0;
-			transform: translateX(-4px);
-		}
-		8%,
+		0%,
 		80% {
 			opacity: 1;
-			transform: none;
 		}
 		100% {
 			opacity: 0;
