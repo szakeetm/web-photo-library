@@ -70,6 +70,10 @@ public final class LibraryScanner: @unchecked Sendable {
     /// `listing` is part of the files only (a batch of a remote source): nothing is removed, and
     /// folders aren't pruned; `removeAbsent` does that once every batch is done.
     var batch = false
+    /// Live Photo clips whose still the source already knows (clip relPath → still relPath), e.g. a Photos
+    /// library's: they attach to it whatever their names and content ids say (an edited Live Photo's
+    /// rendered still has no content id, and its clip stays the original `…_3.mov`).
+    var knownMotion: [String: String] = [:]
 
     public init(db: AppDatabase, root: URL, rootName: String = Roots.library, serverTZ: TimeZone = .current,
                 excluding: [URL] = [], hasher: @escaping (URL) throws -> String = FileHasher.sha256) {

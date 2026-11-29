@@ -175,6 +175,7 @@ public enum PhotosLibraries {
                 while !p.isEmpty && !dirs.contains(p) { dirs.insert(p); p = (p as NSString).deletingLastPathComponent }
             }
         }
+        scanner.knownMotion = Dictionary(chosen.values.compactMap { c in c.motion.map { ($0, c.main) } }, uniquingKeysWith: { a, _ in a })
         scanner.listing = (Array(dirs), images.sorted { $0.relPath < $1.relPath }, videos.sorted { $0.relPath < $1.relPath }, [], 0)
         var report = try scanner.detectChanges(progress: progress, isCancelled: isCancelled)
 

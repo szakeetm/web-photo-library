@@ -36,6 +36,11 @@ extension LibraryScanner {
                 continue   // unchanged motion clip: no probing
             }
 
+            if let stillRel = knownMotion[v.relPath], let stillId = try presentPhoto(root: rootName, relPath: stillRel) {
+                try attachMotion(v, to: stillId, probe: nil, old: old, previous: motionAt[v.relPath], report: &report)
+                continue
+            }
+
             let stem = stills[stemKey(v.relPath)]
             // A same-named clip of the still that already has another (identical-size) clip is a Takeout
             // duplicate: drop it without probing.
@@ -207,6 +212,16 @@ extension LibraryScanner {
     private func isPresentPhoto(_ id: String) throws -> Bool {
         try db.writer.read {
             try Bool.fetchOne($0, sql: "SELECT 1 FROM asset WHERE id = ? AND kind = 'photo' AND missingSince IS NULL", arguments: [id]) ?? false
+        }
+    }
+
+    /// The present photo whose file is `relPath` in `root`.
+    private func presentPhoto(root: String, relPath: String) throws -> String? {
+        try db.writer.read {
+            try String.fetchOne($0, sql: """
+                SELECT a.id FROM file f JOIN asset a ON a.id = f.assetId
+                WHERE f.root = ? AND f.relPath = ? AND a.kind = 'photo' AND a.missingSince IS NULL
+                """, arguments: [root, relPath])
         }
     }
 

@@ -177,6 +177,59 @@ import Testing
         #expect(try e.db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM asset WHERE missingSince IS NULL") } == 2)
     }
 
+    /// An edited Live Photo without a rendered clip: the render has no Live Photo id, the clip is the
+    /// original (…_3.mov) with one; neither its name nor its id matches the render.
+    func editedLivePhoto() async throws -> Env {
+        let e = try env()
+        Fixtures.writeJPEG(to: e.library.appendingPathComponent("resources/renders/B/BBBB-2_1_201_a.jpeg"),
+                           dateTimeOriginal: "2024:03:31 10:00:00", offset: "+09:00", color: (0, 0.5, 0))
+        try await Fixtures.writeVideo(to: e.library.appendingPathComponent("originals/B/BBBB-2_3.mov"), width: 320, height: 240,
+                                      contentId: "LIVE-B")
+        try markEdited(e, ["BBBB-2"])
+        return e
+    }
+
+    func videos(_ e: Env) throws -> Int {
+        try e.db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM asset WHERE kind = 'video' AND missingSince IS NULL")! }
+    }
+
+    func motionCheck(_ e: Env) throws {
+        let still = try #require(try e.db.writer.read { try FileRow.filter(Column("relPath") == "resources/renders/B/BBBB-2_1_201_a.jpeg").fetchOne($0) })
+        let motion = try e.db.writer.read { try MotionRow.fetchAll($0) }
+        #expect(motion.map(\.assetId) == [still.assetId] && motion.first?.relPath == "originals/B/BBBB-2_3.mov")
+        #expect(try videos(e) == 0)
+    }
+
+    @Test func anEditedLivePhotosOriginalClipIsItsMotionNotAVideo() async throws {
+        let e = try await editedLivePhoto()
+        let (r, _) = try e.scan()
+        #expect(r.liveMotion == 1 && r.added == 2, "\(r)")
+        try motionCheck(e)
+        #expect(try e.scan().0.liveMotion == 0)
+    }
+
+    @Test func aClipIndexedAsAVideoBeforeJoinsItsStill() async throws {
+        let e = try await editedLivePhoto()
+        try indexAsEarlierVersionsDid(e)
+        #expect(try videos(e) == 1)
+        let (r, _) = try e.scan()
+        #expect(r.liveMotion == 1, "\(r)")
+        try motionCheck(e)
+    }
+
+    /// The render and its clip scanned without the library's pairing: the clip became a video of its own.
+    func indexAsEarlierVersionsDid(_ e: Env) throws {
+        let scanner = LibraryScanner(db: e.db, root: e.library, rootName: e.source.root)
+        func cand(_ rel: String) throws -> LibraryScanner.Candidate {
+            let url = e.library.appendingPathComponent(rel)
+            let v = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            return .init(relPath: rel, url: url, size: Int64(v.fileSize!), mtime: v.contentModificationDate!.timeIntervalSince1970)
+        }
+        scanner.listing = (["", "originals", "originals/B", "resources", "resources/renders", "resources/renders/B"],
+                           [try cand("resources/renders/B/BBBB-2_1_201_a.jpeg")], [try cand("originals/B/BBBB-2_3.mov")], [], 0)
+        _ = try scanner.detectChanges(progress: { _, _ in }, isCancelled: { false })
+    }
+
     @Test func theSamePhotoInTheLibraryFolderIsOnePhoto() throws {
         let e = try env()
         let folder = Fixtures.tempDir()
