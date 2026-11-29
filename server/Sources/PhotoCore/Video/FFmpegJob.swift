@@ -15,7 +15,10 @@ extension VideoConversions {
         if h264 {
             a += ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
         } else {
-            a += ["-c:v", "hevc_videotoolbox", "-b:v", "4M", "-tag:v", "hvc1"]
+            // Constant quality, not a fixed bitrate: 4 Mb/s left busy 4K60 at VMAF 63 and gave 480p 3x what it
+            // needs. HLG gets a lower q (VideoToolbox spends far more on 10-bit: q60 made 4K HLG 35 Mb/s). Measured
+            // at VMAF 88+ (SDR) and 90+ (HLG), same speed as the bitrate mode. A -maxrate cap turns this into ~ABR.
+            a += ["-c:v", "hevc_videotoolbox", "-q:v", hdr ? "45" : "60", "-tag:v", "hvc1"]
             a += hdr
                 ? ["-profile:v", "main10", "-pix_fmt", "p010le", "-color_primaries", "bt2020",
                    "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"]

@@ -77,7 +77,8 @@ import GRDB
         let a = VideoConversions.arguments(source: src, output: out, width: 3840, height: 2160, hdr: false)
         #expect(pair(a, "-tag:v", "hvc1"))
         #expect(pair(a, "-movflags", "+faststart"))
-        #expect(pair(a, "-b:v", "4M"))
+        #expect(pair(a, "-q:v", "60"))
+        #expect(!a.contains("-b:v"))
         #expect(pair(a, "-c:v", "hevc_videotoolbox"))
         #expect(pair(a, "-map_metadata", "-1"))
         #expect(pair(a, "-b:a", "128k"))
@@ -100,6 +101,7 @@ import GRDB
         #expect(pair(a, "-profile:v", "main10"))
         #expect(pair(a, "-color_trc", "arib-std-b67"))
         #expect(pair(a, "-pix_fmt", "p010le"))
+        #expect(pair(a, "-q:v", "45"))
         #expect(pair(a, "-color_primaries", "bt2020"))
         #expect(pair(a, "-colorspace", "bt2020nc"))
     }

@@ -120,9 +120,10 @@ What the owner said:
 - Tool: **ffmpeg**, looked up at `/opt/homebrew/bin/ffmpeg`, `/usr/local/bin/ffmpeg`, then `PATH`.
 - Command shape (builder tunes):
   `ffmpeg -i SRC -map 0:v:0 -map 0:a:0? -vf scale=<short side 1080, keep aspect> -c:v hevc_videotoolbox
-  -b:v 4M -tag:v hvc1 -c:a aac -b:a 128k -movflags +faststart -map_metadata -1 OUT.tmp.mp4`, then
+  -q:v 60 -tag:v hvc1 -c:a aac -b:a 128k -movflags +faststart -map_metadata -1 OUT.tmp.mp4`, then
   atomic rename to `<data>/cache/video/<id>.mp4`.
-  - HLG sources: `-profile:v main10 -pix_fmt p010le` and keep bt2020 / arib-std-b67 colour tags so
+  (Constant quality; was `-b:v 4M` until 2026-11-29, which left busy 4K60 at VMAF 63.)
+  - HLG sources: `-q:v 45 -profile:v main10 -pix_fmt p010le` and keep bt2020 / arib-std-b67 colour tags so
     they stay HDR. Dolby Vision metadata is dropped (plays as HLG).
   - Sources already ≤1080 but unplayable (VP9): no scaling, just re-encode.
   - Rotation: ffmpeg's autorotate; output has no rotation flag.
