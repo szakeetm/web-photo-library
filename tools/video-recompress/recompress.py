@@ -3,7 +3,8 @@
 the originals there; the originals are moved to a backup folder on the same remote.
 
 Targets (measured in tools/live-calibration's sibling benchmark): MJPEG (incl. OpenDML dmb1), H.263 and
-MPEG-4 Part 2, and H.264 above 10 Mb/s. Encoder: Apple's hardware HEVC (VideoToolbox, -q:v 60), which
+MPEG-4 Part 2 (always replaced: they play almost nowhere), and H.264 above 10 Mb/s (replaced only when the
+new file is at most 70% of the original). Encoder: Apple's hardware HEVC (VideoToolbox, -q:v 60), which
 matched x265 CRF 23 in size and VMAF on the owner's files at a fraction of the time.
 
 Steps (each resumable; state in <work>/state.json):
@@ -90,6 +91,7 @@ if args.step == "plan":
         SELECT a.id, a.videoCodec, a.duration, f.relPath, f.sidecarRelPath, f.size, f.mtime
         FROM asset a JOIN file f ON f.assetId = a.id
         WHERE a.kind = 'video' AND a.missingSince IS NULL AND f.root = ? AND a.duration > 0
+          AND a.contentId IS NULL   -- never a Live Photo movie (even one not paired with its still)
         ORDER BY f.relPath""", (args.root,)).fetchall()
     assets = {}
     for id, codec, dur, rel, sc, size, mtime in rows:
@@ -166,9 +168,7 @@ if args.step == "encode":
             ratio = os.path.getsize(dst) / p0["size"]
             if a["group"] == "h264" and ratio > H264_MIN_SAVING:
                 a["result"] = {"action": "keep", "why": f"only {ratio:.2f} of the original", "ratio": ratio}
-            elif a["group"] == "mjpeg" and ratio >= 1:
-                a["result"] = {"action": "keep", "why": f"not smaller ({ratio:.2f})", "ratio": ratio}
-            else:
+            else:   # MJPEG and the old formats: replaced whatever the size, for compatibility
                 os.utime(dst, (p0["mtime"], p0["mtime"]))   # the original's date
                 a["result"] = {"action": "replace", "file": dst, "ratio": ratio, "bytes": os.path.getsize(dst)}
             log(i, a["result"]["action"].upper(), a["group"], f"{ratio:.2f}", f"{secs:.1f}s", p0["rel"])
