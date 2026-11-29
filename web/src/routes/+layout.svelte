@@ -662,7 +662,8 @@
 			color: var(--fg-secondary);
 		}
 		.sidebar a .badge .bytes {
-			margin-right: 6px;
+			margin-right: 5px;
+			font-size: 11px;
 			opacity: 0.75;
 		}
 		/* the count (and size) always show whole; the name gives way */
@@ -736,7 +737,7 @@
 			height: 16px;
 		}
 		.sidebar a.leaf {
-			padding: 5px 10px 5px 44px;
+			padding: 5px 10px 5px 34px;
 			font-size: 13px;
 		}
 		.sidebar a.leaf.live {
