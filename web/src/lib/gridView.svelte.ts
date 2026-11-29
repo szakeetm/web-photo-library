@@ -44,7 +44,7 @@ export function matches(a: CatalogAsset, f: ViewFilter): boolean {
 		case 'videos':
 			return a.dur != null;
 		case 'live':
-			return a.live === true;
+			return a.live === true || a.st === true;
 		case 'edited':
 			return isEdited(a);
 		case 'screenshots':

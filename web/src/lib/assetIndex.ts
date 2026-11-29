@@ -57,7 +57,7 @@ export function buildIndex(assets: CatalogAsset[]): AssetIndex {
 			if (a.mf & 4) ix.portraits.push(a);
 		}
 		if (a.dur != null) ix.videos.push(a);
-		if (a.live === true) ix.live.push(a);
+		if (a.live || a.st) ix.live.push(a); // kept-still ones too: they still have their movie
 		if (a.loc) ix.located.push(a);
 		if (a.pl != null) push(ix.byPlace, a.pl, a);
 		for (const f of a.folders) push(ix.byFolder, f, a);

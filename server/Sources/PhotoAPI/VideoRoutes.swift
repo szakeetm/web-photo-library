@@ -98,8 +98,10 @@ extension APIRoutes {
 
         // A Live Photo's motion clip as a file: the original, named like the still (IMG_1234.HEIC →
         // IMG_1234.MOV) so the pair stays recognisable; Photos pairs them by their content identifier.
+        // A photo kept as a still has no movie to download (it can still be played): make it Live again first.
         api.get("assets/:id/motion/download") { req, ctx in
-            guard let id = validId(ctx), let still = try services.catalog.originalName(id: id),
+            guard let id = validId(ctx), try services.catalog.record(id: id)?.stillOnly != true,
+                  let still = try services.catalog.originalName(id: id),
                   let url = try await services.catalog.originals.motionFile(id)
             else { throw HTTPError(.notFound) }
             let name = (still as NSString).deletingPathExtension + "." + url.pathExtension.uppercased()

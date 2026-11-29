@@ -368,15 +368,13 @@
 		} else setArchived([asset.id], next).catch((e) => reportError(e));
 	}
 
-	/** Keep a Live Photo as a still, or make it Live again (database only; exports follow). In the
-	 *  Live Photos collection, keeping it still takes it out of the view, so the next photo shows. */
+	/** Keep a Live Photo as a still, or make it Live again (database only; exports follow). The photo
+	 *  stays where it is (also in the Live Photos collection) and can still be played. */
 	function toggleStill() {
 		if (!asset || !(asset.live || asset.st) || !mayChange([asset.id])) return;
 		const next = !asset.st;
-		if (next && page.url.pathname === '/live') {
-			void leave((x) => setStill([x], true));
-			hint.show('Kept as a still photo: its Live Photo movie is left out of exports. The original files are unchanged.');
-		} else setStill([asset.id], next).catch((e) => reportError(e));
+		setStill([asset.id], next).catch((e) => reportError(e));
+		hint.show(next ? 'Turned still: exports leave the Live Photo movie out (S to undo)' : 'Live Photo again', 2500);
 	}
 
 	function toggleFavorite() {
@@ -550,6 +548,7 @@
 			} else if (e.key === 'i') infoOpen = !infoOpen;
 			else if (e.key === 'f' && !trash) toggleFavorite();
 			else if (e.key === 'a' && !trash && !e.metaKey && !e.ctrlKey && !e.altKey) toggleArchive();
+			else if (e.key.toLowerCase() === 's' && !trash && !e.metaKey && !e.ctrlKey && !e.altKey && net.online) toggleStill();
 			else if (deleteKey(e) && !trash && !document.querySelector('[role=alertdialog]')) {
 				e.preventDefault();
 				removeUpload(deleteKey(e) === 'now');
@@ -664,7 +663,7 @@
 		} else if (pointers.size === 1) {
 			axis = null;
 			start = { ...start, x: e.clientX, y: e.clientY, t: performance.now(), tx, ty };
-			if (asset?.live && !isVideo && scale === 1 && e.button === 0) {
+			if ((asset?.live || asset?.st) && !isVideo && scale === 1 && e.button === 0) {
 				clearTimeout(holdTimer);
 				holdTimer = setTimeout(() => {
 					holdTimer = undefined;
@@ -921,13 +920,15 @@
 								editing={trimming}
 							/>
 						{/if}
-						{#if s.o === 0 && a.live && a.dur == null}
+						{#if s.o === 0 && (a.live || a.st) && a.dur == null}
 							<LiveOverlay
 								asset={a}
 								active={!closing}
 								zoomed={scale > 1}
 								still={dims.get(`${a.id}/${a.ev}`)}
 								bind:playing={livePlaying}
+								off={a.st ?? false}
+								onToggle={net.online && !trash ? toggleStill : undefined}
 							/>
 						{/if}
 					</div>

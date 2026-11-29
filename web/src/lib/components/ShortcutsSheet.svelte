@@ -39,6 +39,7 @@
 				[['[', ']'], 'Rotate left / right'],
 				[['F'], 'Favourite'],
 				[['A'], 'Archive / unarchive'],
+				[['S'], 'Live Photo: keep as still / make Live again'],
 				[['I'], 'Info'],
 				[['E', 'Return'], 'Edit'],
 				[del, 'Delete (asks first)'],

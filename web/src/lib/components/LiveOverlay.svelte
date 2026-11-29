@@ -26,7 +26,9 @@
 		active,
 		zoomed,
 		playing = $bindable(false),
-		still
+		still,
+		off = false,
+		onToggle
 	}: {
 		asset: CatalogAsset;
 		/** The slide is current (and the viewer isn't closing). */
@@ -35,6 +37,11 @@
 		playing?: boolean;
 		/** Displayed size of the still (an edit's crop changes its aspect); places the badge. */
 		still?: { w: number; h: number };
+		/** Kept as a still: the badge is the Live icon struck through (no text), and the clip is never
+		 *  loaded in advance; holding the photo (or the badge) still plays it. */
+		off?: boolean;
+		/** A click or quick tap on the badge: keep as still / make Live again. */
+		onToggle?: () => void;
 	} = $props();
 
 	let video = $state<HTMLVideoElement>();
@@ -69,7 +76,7 @@
 			.catch(() => {});
 		// Prefetch (Settings › This device): download the clip once the photo has been shown for a moment,
 		// so swiping quickly past photos starts no downloads.
-		const timer = livePrefetch.on ? setTimeout(() => {
+		const timer = livePrefetch.on && !untrack(() => off) ? setTimeout(() => {
 			if (live && !failed) armed = true;
 		}, PREFETCH_DELAY_MS) : undefined;
 		return () => {
@@ -174,20 +181,42 @@
 		shown = false;
 	}
 
-	// The badge: hover (mouse) or press (touch/pen) plays.
+	// The badge: hover (mouse) or a press held a moment (touch/pen) plays; a click or quick tap toggles
+	// keep-as-still (as tapping the badge does in Photos).
+	const HOLD_MS = 300;
+	let holdTimer: ReturnType<typeof setTimeout> | undefined;
 	function onEnter(e: PointerEvent) {
 		if (e.pointerType === 'mouse' && usable) playing = true;
 	}
 	function onLeave(e: PointerEvent) {
 		if (e.pointerType === 'mouse') playing = false;
 	}
+	let lastPointer = '';
 	function onDown(e: PointerEvent) {
-		if (e.pointerType === 'mouse' || !usable) return;
+		e.stopPropagation(); // not a tap or hold on the photo
+		lastPointer = e.pointerType;
+		if (e.pointerType === 'mouse') return;
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-		playing = true;
+		clearTimeout(holdTimer);
+		holdTimer = setTimeout(() => {
+			holdTimer = undefined;
+			if (usable) playing = true;
+		}, onToggle ? HOLD_MS : 0);
 	}
 	function onUp(e: PointerEvent) {
-		if (e.pointerType !== 'mouse') playing = false;
+		e.stopPropagation();
+		if (e.pointerType === 'mouse') return;
+		if (holdTimer !== undefined) {
+			clearTimeout(holdTimer);
+			holdTimer = undefined;
+			if (e.type === 'pointerup') onToggle?.();
+		}
+		playing = false;
+	}
+	function onClick(e: MouseEvent) {
+		e.stopPropagation();
+		// touch and pen toggle in onUp (a click event follows it there)
+		if (lastPointer === 'mouse') onToggle?.();
 	}
 </script>
 
@@ -216,22 +245,34 @@
 			class:inert={!online || failed}
 			class:loading
 			class:playing={shown}
+			class:off
+			class:toggles={!!onToggle}
 			tabindex="-1"
-			title={!online ? 'Live Photo (needs a connection)' : failed ? "Live Photo (motion can't be played)" : loading ? 'Live Photo (loading…)' : 'Live Photo: hold the photo to play'}
-			aria-label="Live Photo"
+			title={!online
+				? 'Live Photo (needs a connection)'
+				: failed
+					? "Live Photo (motion can't be played)"
+					: loading
+						? 'Live Photo (loading…)'
+						: off
+							? 'Kept as still (exports leave the movie out). Hold the photo to play it anyway; click to make it Live again (S)'
+							: 'Live Photo: hold the photo to play; click to keep it as a still (S)'}
+			aria-label={off ? 'Kept as still photo' : 'Live Photo'}
 			onpointerenter={onEnter}
 			onpointerleave={onLeave}
 			onpointerdown={onDown}
 			onpointerup={onUp}
 			onpointercancel={onUp}
+			onclick={onClick}
 			oncontextmenu={(e) => e.preventDefault()}
 		>
 			<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
 				<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
 				<circle cx="12" cy="12" r="6" />
 				<circle cx="12" cy="12" r="9.5" stroke-dasharray="1.4 2" />
+				{#if off}<path d="M4 20L20 4" stroke-width="1.8" stroke-linecap="round" />{/if}
 			</svg>
-			LIVE
+			{#if !off}LIVE{/if}
 		</button>
 	{/if}
 </div>
@@ -333,6 +374,14 @@
 	/* Hidden while the motion plays (as in Photos). Only visually: a mouse hovering it keeps playing. */
 	.live-badge.playing {
 		opacity: 0;
+	}
+	/* Kept as still: icon only, quieter */
+	.live-badge.off {
+		padding: 3px;
+		opacity: 0.7;
+	}
+	.live-badge.toggles {
+		cursor: pointer;
 	}
 	.live-badge.inert {
 		opacity: 0.4;
