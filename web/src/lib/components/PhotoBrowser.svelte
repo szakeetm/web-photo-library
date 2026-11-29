@@ -181,7 +181,11 @@
 	.viewrow .viewchip {
 		margin: 0;
 	}
-	/* a whole Live Photos category at once */
+	/* a whole Live Photos category at once: at the right end, clear of the month label floating in the middle */
+	.batchbtn,
+	.batchnote {
+		margin-left: auto;
+	}
 	.batchbtn {
 		padding: 4px 12px;
 		border: none;
