@@ -662,8 +662,18 @@
 			color: var(--fg-secondary);
 		}
 		.sidebar a .badge .bytes {
-			margin-right: 8px;
+			margin-right: 6px;
 			opacity: 0.75;
+		}
+		/* the count (and size) always show whole; the name gives way */
+		.sidebar a.leaf .badge {
+			flex: none;
+			overflow: visible;
+			padding-left: 6px;
+			font-variant-numeric: tabular-nums;
+		}
+		.sidebar a.leaf > span:first-child {
+			min-width: 0;
 		}
 		.sidebar a span {
 			white-space: nowrap;
@@ -726,7 +736,7 @@
 			height: 16px;
 		}
 		.sidebar a.leaf {
-			padding: 5px 10px 5px 50px;
+			padding: 5px 10px 5px 44px;
 			font-size: 13px;
 		}
 		.sidebar a.leaf.live {
