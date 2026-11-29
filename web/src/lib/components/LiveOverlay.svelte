@@ -190,11 +190,17 @@
 	// keep-as-still (as tapping the badge does in Photos).
 	const HOLD_MS = 300;
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The mouse is over the badge: it plays, and the badge stays visible meanwhile. */
+	let hovering = $state(false);
 	function onEnter(e: PointerEvent) {
-		if (e.pointerType === 'mouse' && usable) playing = true;
+		if (e.pointerType !== 'mouse') return;
+		hovering = true;
+		if (usable) playing = true;
 	}
 	function onLeave(e: PointerEvent) {
-		if (e.pointerType === 'mouse') playing = false;
+		if (e.pointerType !== 'mouse') return;
+		hovering = false;
+		playing = false;
 	}
 	let lastPointer = '';
 	function onDown(e: PointerEvent) {
@@ -250,7 +256,7 @@
 			bind:offsetWidth={badgeW}
 			class:inert={!online || failed}
 			class:loading
-			class:playing={shown}
+			class:playing={shown && !hovering}
 			class:off
 			class:toggles={!!onToggle}
 			tabindex="-1"
@@ -376,7 +382,7 @@
 			transform: rotate(360deg);
 		}
 	}
-	/* Hidden while the motion plays (as in Photos). Only visually: a mouse hovering it keeps playing. */
+	/* Hidden while the motion plays from a hold (as in Photos); a mouse hovering it keeps it visible. */
 	.live-badge.playing {
 		opacity: 0;
 	}
