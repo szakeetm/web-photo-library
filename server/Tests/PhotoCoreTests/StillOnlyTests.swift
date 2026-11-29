@@ -55,3 +55,18 @@ import GRDB
         #expect(cat.first { $0.id == photo }?.vc == nil)
     }
 }
+
+@Suite struct CatalogSizeTests {
+    /// Each entry carries its size on disk: the original plus a Live Photo's movie (for selection totals).
+    @Test func sizeIncludesMotion() throws {
+        let (db, _, ids) = try ExportPlanTests().setup()
+        let id = ids["A/a.jpg"]!
+        func size() throws -> Int64? { try db.writer.read { try CatalogService.catalogAssets($0, ids: [id]) }.first?.sz }
+        let file = try db.writer.read { try Int64.fetchOne($0, sql: "SELECT size FROM file WHERE assetId = ? ORDER BY root, relPath LIMIT 1", arguments: [id]) }!
+        #expect(try size() == file)
+        try db.writer.write { d in
+            try d.execute(sql: "INSERT INTO motion (assetId, root, relPath, size, mtime) VALUES (?, 'library', 'A/a.mov', 1000, 0)", arguments: [id])
+        }
+        #expect(try size() == file + 1000)
+    }
+}

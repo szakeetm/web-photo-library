@@ -43,10 +43,12 @@ public struct CatalogAsset: Codable, Sendable, Equatable {
     /// A Live Photo's category once its clip is analysed: "p" people & animals, "s" scenes, "o" objects
     /// (the static candidates); absent otherwise.
     public var lc: String? = nil
+    /// Size on disk in bytes: the original (its first copy) plus a Live Photo's movie.
+    public var sz: Int64? = nil
 }
 
 /// Version of the catalog payload. Clients keeping an offline replica discard it when this changes.
-public let catalogFormat = 13
+public let catalogFormat = 14
 
 public struct CatalogSnapshot: Codable, Sendable {
     public var format = catalogFormat
@@ -168,6 +170,8 @@ public final class CatalogService: Sendable {
                    EXISTS (SELECT 1 FROM motion m WHERE m.assetId = a.id) AS live,
                    \(LiveAnalysis.categorySQL) AS lc,
                    EXISTS (SELECT 1 FROM meta_edit me WHERE me.assetId = a.id) AS md,
+                   (SELECT f2.size FROM file f2 WHERE f2.assetId = a.id ORDER BY f2.root, f2.relPath LIMIT 1)
+                     + COALESCE((SELECT m.size FROM motion m WHERE m.assetId = a.id), 0) AS sz,
                    (SELECT vt.start || ',' || vt."end" FROM video_trim vt WHERE vt.assetId = a.id) AS trim,
                    (SELECT GROUP_CONCAT(DISTINCT fc.personId) FROM face fc JOIN person p ON p.id = fc.personId
                      WHERE fc.assetId = a.id AND p.hidden = 0) AS people,
@@ -197,7 +201,8 @@ public final class CatalogService: Sendable {
                                     arc: (r["archived"] as Bool) ? true : nil,
                                     st: (r["live"] as Bool) && (r["stillOnly"] as Bool) ? true : nil,
                                     vc: (r["kind"] as String) == "video" ? (r["videoCodec"] as String?)?.lowercased() : nil,
-                                    lc: (r["live"] as Bool) ? r["lc"] : nil)
+                                    lc: (r["live"] as Bool) ? r["lc"] : nil,
+                                    sz: r["sz"])
         }
     }
 

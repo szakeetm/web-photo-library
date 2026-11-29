@@ -50,5 +50,7 @@ describe('formatBytes', () => {
 		expect(formatBytes(12_400_000)).toBe('12.4 MB');
 		expect(formatBytes(240_000_000)).toBe('240 MB');
 		expect(formatBytes(1_270_000_000)).toBe('1.27 GB');
+		expect(formatBytes(312_000_000_000)).toBe('312 GB');
+		expect(formatBytes(2_340_000_000_000)).toBe('2.34 TB');
 	});
 });

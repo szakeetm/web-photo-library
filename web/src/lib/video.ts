@@ -31,5 +31,6 @@ export function contentRangeTotal(header: string | null): number | null {
 export function formatBytes(n: number): string {
 	if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} KB`;
 	if (n < 1e9) return `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)} MB`;
-	return `${(n / 1e9).toFixed(2)} GB`;
+	if (n < 1e12) return `${(n / 1e9).toFixed(n < 1e11 ? 2 : 0)} GB`;
+	return `${(n / 1e12).toFixed(2)} TB`;
 }

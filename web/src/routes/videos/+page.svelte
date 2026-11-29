@@ -4,15 +4,17 @@
 	import { Selection } from '#lib/selection.svelte.ts';
 	import PhotoBrowser from '#lib/components/PhotoBrowser.svelte';
 	import TitleBar from '#lib/components/TitleBar.svelte';
+	import { sizeLabel, summarize } from '#lib/summary.ts';
 
 	const selection = new Selection();
 	const videos = $derived(app.index.videos);
+	const size = $derived(sizeLabel(summarize(videos)));
 	const sections = $derived(
 		groupByMonth(videos).map((g) => ({ key: g.key, label: monthLabel(g.key), items: g.items.map((a) => a.id) }))
 	);
 </script>
 
-<TitleBar title="Videos" subtitle={String(videos.length)}>
+<TitleBar title="Videos" subtitle={[videos.length.toLocaleString(), size].filter(Boolean).join(' · ')}>
 	{#snippet actions()}
 		{#if videos.length}
 			<button class="btn" onclick={() => (selection.active ? selection.clear() : selection.start())}>

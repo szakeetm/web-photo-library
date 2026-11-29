@@ -10,6 +10,7 @@
 	import AdjustDateSheet from './AdjustDateSheet.svelte';
 	import Icon from './Icon.svelte';
 	import { page } from '$app/state';
+	import { dateRangeLabel, sizeLabel, summarize } from '#lib/summary.ts';
 
 	let {
 		selection,
@@ -119,6 +120,32 @@
 		return () => window.removeEventListener('keydown', onKey);
 	});
 
+	/** Info about several selected items: how many photos and videos, their size and dates. */
+	let showInfo = $state(false);
+	const info = $derived(showInfo ? summarize(ids.map((i) => app.byId.get(i))) : null);
+	$effect(() => {
+		if (selection.count < 2) showInfo = false;
+	});
+	$effect(() => {
+		if (!showInfo) return;
+		const onDown = (e: PointerEvent) => {
+			if (!(e.target as HTMLElement).closest?.('.info-wrap')) showInfo = false;
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') {
+				e.stopPropagation(); // closes the info, not the selection
+				showInfo = false;
+			}
+		};
+		window.addEventListener('pointerdown', onDown, true);
+		window.addEventListener('keydown', onKey, true);
+		return () => {
+			window.removeEventListener('pointerdown', onDown, true);
+			window.removeEventListener('keydown', onKey, true);
+		};
+	});
+	const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
 	/** The download sheet (originals or edits, Live Photo videos) is open. */
 	let downloading = $state(false);
 	function download() {
@@ -160,6 +187,23 @@
 	<button class="btn" onclick={() => selection.clear()}>Done</button>
 	<!-- on a phone only the number shows, so every action fits -->
 	<span class="count">{#if selection.count}{selection.count}<span class="long">{' '}selected</span>{:else}Select<span class="long">{' '}photos</span>{/if}</span>
+	{#if selection.count > 1 && !trash}
+		<span class="info-wrap">
+			<button class="icon-btn" class:on={showInfo} title="Info" aria-label="Selection info" aria-expanded={showInfo}
+				onclick={() => (showInfo = !showInfo)}><Icon name="info" /></button>
+			{#if info}
+				<div class="info" role="dialog" aria-label="Selection info">
+					<div class="row"><span class="k">Items</span><span
+							>{[info.photos ? plural(info.photos, 'photo', 'photos') : '', info.videos ? plural(info.videos, 'video', 'videos') : '']
+								.filter(Boolean)
+								.join(' · ')}</span
+						></div>
+					{#if sizeLabel(info)}<div class="row"><span class="k">Size</span><span>{sizeLabel(info)}</span></div>{/if}
+					{#if dateRangeLabel(info)}<div class="row"><span class="k">Dates</span><span>{dateRangeLabel(info)}</span></div>{/if}
+				</div>
+			{/if}
+		</span>
+	{/if}
 	<!-- dimmed (not disabled) in big views: a click says why it doesn't select -->
 	<button class="link" class:dim={order.length > SELECT_ALL_MAX} title="Select all"
 		onclick={() => (order.length > SELECT_ALL_MAX ? hint.show(selectAllRefused(order.length)) : selection.selectAll(order))}>All</button>
@@ -245,6 +289,43 @@
 	.count {
 		font-weight: 600;
 		font-size: 14px;
+	}
+	.info-wrap {
+		position: relative;
+		display: inline-flex;
+	}
+	.info {
+		position: absolute;
+		bottom: calc(100% + 10px);
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: 31;
+		min-width: 230px;
+		padding: 10px 14px;
+		border-radius: 12px;
+		background: var(--bg-elevated);
+		border: 0.5px solid var(--separator);
+		box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+		font-size: 13px;
+		display: grid;
+		gap: 6px;
+	}
+	.info .row {
+		display: flex;
+		justify-content: space-between;
+		gap: 16px;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+	.info .k {
+		color: var(--fg-secondary);
+	}
+	@media (max-width: 480px) {
+		/* on a phone the button sits near the left edge: the panel opens to the right */
+		.info {
+			left: -40px;
+			transform: none;
+		}
 	}
 	.link.dim {
 		opacity: 0.35;

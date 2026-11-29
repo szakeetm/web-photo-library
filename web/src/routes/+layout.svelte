@@ -6,7 +6,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import { app } from '#lib/state.svelte.ts';
 	import { gridView, inLiveGroup, LIVE_GROUPS, VIDEO_SIZES, videoSizeKey, type ViewFilter } from '#lib/gridView.svelte.ts';
-	import { codecLabel } from '#lib/video.ts';
+	import { codecLabel, formatBytes } from '#lib/video.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { pins } from '#lib/pins.svelte.ts';
 	import { applyUpdate, registerServiceWorker } from '#lib/sw.ts';
@@ -88,26 +88,34 @@
 	);
 	/** The sidebar's Videos subcategories: by codec (most videos first) and by size class, with counts. */
 	const videoGroups = $derived.by(() => {
-		const codecs = new Map<string, number>();
-		const sizes = new Map<string, number>();
+		// count and bytes per codec and per size class
+		const codecs = new Map<string, [number, number]>();
+		const sizes = new Map<string, [number, number]>();
+		const add = (m: Map<string, [number, number]>, k: string, b: number) => {
+			const v = m.get(k) ?? [0, 0];
+			m.set(k, [v[0] + 1, v[1] + b]);
+		};
 		for (const a of app.index.videos) {
-			const c = a.vc ?? 'unknown';
-			codecs.set(c, (codecs.get(c) ?? 0) + 1);
-			const s = videoSizeKey(a);
-			sizes.set(s, (sizes.get(s) ?? 0) + 1);
+			add(codecs, a.vc ?? 'unknown', a.sz ?? 0);
+			add(sizes, videoSizeKey(a), a.sz ?? 0);
 		}
+		const hasSizes = app.index.videos.some((a) => a.sz != null);
+		const bytes = (b: number) => (hasSizes ? formatBytes(b) : '');
 		return [
 			{
 				key: 'videos:codec',
 				label: 'By codec',
 				items: [...codecs]
-					.sort((x, y) => y[1] - x[1])
-					.map(([c, n]) => ({ f: `vcodec:${c}` as ViewFilter, label: c === 'unknown' ? 'Unknown' : codecLabel(c), n }))
+					.sort((x, y) => y[1][0] - x[1][0])
+					.map(([c, [n, b]]) => ({ f: `vcodec:${c}` as ViewFilter, label: c === 'unknown' ? 'Unknown' : codecLabel(c), n, size: bytes(b) }))
 			},
 			{
 				key: 'videos:size',
 				label: 'By size',
-				items: VIDEO_SIZES.filter((s) => sizes.has(s.key)).map((s) => ({ f: `vsize:${s.key}` as ViewFilter, label: s.label, n: sizes.get(s.key)! }))
+				items: VIDEO_SIZES.filter((s) => sizes.has(s.key)).map((s) => {
+					const [n, b] = sizes.get(s.key)!;
+					return { f: `vsize:${s.key}` as ViewFilter, label: s.label, n, size: bytes(b) };
+				})
 			}
 		];
 	});
@@ -288,7 +296,8 @@
 							{#if gOpen}
 								{#each g.items as it (it.f)}
 									<a class="leaf" href="/" class:active={libraryFilter === it.f} onclick={(e) => showLibrary(it.f, e)}
-										><span>{it.label}</span><span class="badge">{it.n.toLocaleString()}</span></a
+										title={it.size ? `${it.n.toLocaleString()} videos · ${it.size}` : undefined}
+										><span>{it.label}</span><span class="badge">{#if it.size}<span class="bytes">{it.size}</span>{/if}{it.n.toLocaleString()}</span></a
 									>
 								{/each}
 							{/if}
@@ -651,6 +660,10 @@
 			margin-left: auto;
 			font-size: 12px;
 			color: var(--fg-secondary);
+		}
+		.sidebar a .badge .bytes {
+			margin-right: 8px;
+			opacity: 0.75;
 		}
 		.sidebar a span {
 			white-space: nowrap;

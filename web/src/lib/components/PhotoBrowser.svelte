@@ -13,6 +13,7 @@
 	import Grid from './Grid.svelte';
 	import Viewer from './Viewer.svelte';
 	import Icon from './Icon.svelte';
+	import { sizeLabel, summarize } from '#lib/summary.ts';
 
 	let {
 		sections,
@@ -60,6 +61,9 @@
 			.filter(Boolean)
 			.join(' · ')
 	);
+	/** Videos filters (Videos, a codec, a size class) also show the total size. */
+	const videoFilter = $derived(gridView.filter === 'videos' || gridView.filter.startsWith('vcodec:') || gridView.filter.startsWith('vsize:'));
+	const filteredSize = $derived(!trash && gridView.enabled && videoFilter ? sizeLabel(summarize(ids.map((i) => app.byId.get(i)))) : '');
 	const open = $derived(page.state.viewer && ids.includes(page.state.viewer) ? page.state.viewer : null);
 
 	// Desktop (Photos on the Mac): a click selects that photo; a click on the selected photo (so also a
@@ -135,7 +139,7 @@
 	<div class="viewrow">
 		<div class="viewchip">
 			<span>{filterLabel}</span>
-			{#if gridView.filter !== 'all'}<span class="count" title="Matching this filter">{ids.length.toLocaleString()}</span>{/if}
+			{#if gridView.filter !== 'all'}<span class="count" title="Matching this filter">{ids.length.toLocaleString()}{filteredSize ? ` · ${filteredSize}` : ''}</span>{/if}
 			<button class="icon-btn" aria-label="Show all" title="Show all" onclick={() => gridView.set('all', null)}><Icon name="close" size={14} /></button>
 		</div>
 		{#if batch != null}
