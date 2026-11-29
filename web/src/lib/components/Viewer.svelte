@@ -373,8 +373,7 @@
 	function toggleStill() {
 		if (!asset || !(asset.live || asset.st) || !mayChange([asset.id])) return;
 		const next = !asset.st;
-		setStill([asset.id], next).catch((e) => reportError(e));
-		hint.show(next ? 'Turned still: exports leave the Live Photo movie out (S to undo)' : 'Live Photo again', 2500);
+		setStill([asset.id], next).catch((e) => reportError(e)); // the badge says what happened
 	}
 
 	function toggleFavorite() {

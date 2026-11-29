@@ -88,6 +88,24 @@
 		};
 	});
 
+	/** After a toggle, a label next to the badge says what happened; it fades after a moment. */
+	let notice = $state<string | null>(null);
+	let badgeW = $state(52);
+	let was: { id: string; off: boolean } | undefined;
+	$effect(() => {
+		const now = { id: asset.id, off };
+		const before = was;
+		was = now;
+		// first showing, another photo, or no change
+		if (!before || before.id !== now.id || before.off === now.off) return;
+		notice = now.off ? 'Turned still' : 'Live again';
+		const t = setTimeout(() => (notice = null), 2200);
+		return () => {
+			clearTimeout(t);
+			notice = null;
+		};
+	});
+
 	/** The clip is being downloaded. */
 	const loading = $derived(armed && !ready && !failed && online);
 
@@ -220,7 +238,7 @@
 	}
 </script>
 
-<div class="live" style="--ar: {aspect}">
+<div class="live" style="--ar: {aspect}; --badge-w: {badgeW}px">
 	<!-- svelte-ignore a11y_media_has_caption -->
 	<video
 		bind:this={video}
@@ -242,6 +260,7 @@
 		<button
 			type="button"
 			class="live-badge"
+			bind:offsetWidth={badgeW}
 			class:inert={!online || failed}
 			class:loading
 			class:playing={shown}
@@ -274,6 +293,9 @@
 			</svg>
 			{#if !off}LIVE{/if}
 		</button>
+		{#if notice}
+			{#key notice}<div class="live-notice" role="status">{notice}</div>{/key}
+		{/if}
 	{/if}
 </div>
 
@@ -374,6 +396,38 @@
 	/* Hidden while the motion plays (as in Photos). Only visually: a mouse hovering it keeps playing. */
 	.live-badge.playing {
 		opacity: 0;
+	}
+	/* Feedback after a toggle, just right of the badge */
+	.live-notice {
+		position: absolute;
+		left: calc((100cqw - var(--w)) / 2 + 8px + var(--badge-w, 64px) + 6px);
+		top: max(calc((100cqh - var(--h)) / 2 + 8px), calc(env(safe-area-inset-top) + 64px));
+		padding: 3px 8px;
+		border-radius: 6px;
+		font-size: 12px;
+		font-weight: 600;
+		line-height: 16px;
+		color: var(--fg);
+		background: var(--bg-bar);
+		backdrop-filter: saturate(180%) blur(20px);
+		-webkit-backdrop-filter: saturate(180%) blur(20px);
+		white-space: nowrap;
+		pointer-events: none;
+		animation: live-notice 2.2s both;
+	}
+	@keyframes live-notice {
+		0% {
+			opacity: 0;
+			transform: translateX(-4px);
+		}
+		8%,
+		80% {
+			opacity: 1;
+			transform: none;
+		}
+		100% {
+			opacity: 0;
+		}
 	}
 	/* Kept as still: icon only, quieter */
 	.live-badge.off {
