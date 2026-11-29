@@ -157,6 +157,33 @@ struct RemoteSourceTests {
         #expect(try e.db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM remote_skip") } == 0)
     }
 
+    @Test func aLivePhotoClipFetchedBeforeItsStillJoinsIt() async throws {
+        let e = try env()
+        // the clip is in another folder, fetched in an earlier batch than its still
+        try await Fixtures.writeVideo(to: e.remote.appendingPathComponent("2016/IMG_9.MP4"), width: 320, height: 240, contentId: "LIVE-A")
+        try clipJoinsItsStill(e)
+    }
+
+    func clipJoinsItsStill(_ e: Env) throws {
+        _ = try e.scan()
+        #expect(try e.db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM asset WHERE kind = 'video' AND missingSince IS NULL") } == 1)
+        #expect(try e.db.writer.read { try MotionRow.fetchCount($0) } == 0)   // a.jpg has no Live Photo id (yet)
+
+        // the still's id (a JPEG fixture can't carry one): the clip, unchanged on the remote, joins it
+        try e.db.writer.write { d in
+            try d.execute(sql: "UPDATE asset SET contentId = 'LIVE-A' WHERE id = (SELECT assetId FROM file WHERE relPath = '2021/a.jpg')")
+        }
+        let (r, _) = try e.scan()
+        #expect(r.liveMotion == 1, "\(r)")
+        let still = try #require(try e.db.writer.read { try FileRow.filter(Column("relPath") == "2021/a.jpg").fetchOne($0) })
+        let m = try e.db.writer.read { try MotionRow.fetchAll($0) }
+        #expect(m.map(\.assetId) == [still.assetId] && m.first?.relPath == "2016/IMG_9.MP4" && m.first?.codec == "h264")
+        #expect(try e.db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM asset WHERE kind = 'video' AND missingSince IS NULL") } == 0)
+        // next time: an unchanged clip, nothing to do
+        let (again, _) = try e.scan()
+        #expect(again.liveMotion == 0 && again.removed == 0 && again.unchanged == 3, "\(again)")
+    }
+
     @Test func theSamePhotoInTwoSourcesIsOnePhoto() throws {
         let e = try env()
         let library = Fixtures.tempDir()

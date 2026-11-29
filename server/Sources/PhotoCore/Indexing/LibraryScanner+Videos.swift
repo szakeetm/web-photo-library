@@ -141,6 +141,35 @@ extension LibraryScanner {
         if old != nil { report.removed += 1 }
     }
 
+    /// Videos of this root that are a present photo's Live Photo clip by content id, attached to it from
+    /// the catalog alone. A remote source looks only at changed files, a batch at a time: a clip that came
+    /// in an earlier batch than its still (another folder) stayed a video. Returns how many were attached.
+    func attachClipsByContentId() throws -> Int {
+        try db.writer.write { d in
+            let rows = try Row.fetchAll(d, sql: """
+                SELECT f.id AS fileId, f.relPath, f.size, f.mtime, v.id AS videoId, v.videoCodec,
+                       (SELECT p.id FROM asset p WHERE p.contentId = v.contentId AND p.kind = 'photo' AND p.missingSince IS NULL
+                        ORDER BY p.id LIMIT 1) AS stillId
+                FROM file f JOIN asset v ON v.id = f.assetId
+                WHERE f.root = ? AND v.kind = 'video' AND v.missingSince IS NULL AND v.contentId IS NOT NULL
+                """, arguments: [rootName])
+            var attached = 0
+            for r in rows {
+                guard let stillId: String = r["stillId"] else { continue }
+                if try MotionRow.fetchOne(d, key: stillId) == nil {
+                    try MotionRow(assetId: stillId, root: rootName, relPath: r["relPath"], size: r["size"], mtime: r["mtime"],
+                                  codec: r["videoCodec"]).insert(d)
+                    try ChangeLog.record(d, entity: "asset", id: stillId, op: "upsert")
+                    attached += 1
+                }
+                // the still has its clip already (a duplicate): the video goes either way
+                try d.execute(sql: "DELETE FROM file WHERE id = ?", arguments: [r["fileId"] as Int64])
+                try markMissingIfOrphaned(d, assetId: r["videoId"])
+            }
+            return attached
+        }
+    }
+
     /// Motion rows whose clip is no longer on disk (outside unreadable folders) are dropped.
     func removeVanishedMotion(present: Set<String>, keep: (String) -> Bool) throws {
         let rows = try db.writer.read { try MotionRow.filter(Column("root") == rootName).fetchAll($0) }

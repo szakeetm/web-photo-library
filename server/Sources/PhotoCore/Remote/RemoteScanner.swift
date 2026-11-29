@@ -155,6 +155,7 @@ public final class RemoteScanner: @unchecked Sendable {
         }
         report.removed += try scanner.finishBatches(present: Set((images + videos).map(\.path)), videos: Set(videos.map(\.path)),
                                                     dirs: Array(dirs))
+        report.liveMotion += try scanner.attachClipsByContentId()
         try nameRootFolder(scanner)
         try forgetSkipped(present: Set((images + videos).map(\.path)))
         return report
