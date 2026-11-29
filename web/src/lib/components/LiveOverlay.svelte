@@ -258,11 +258,7 @@
 				? 'Live Photo (needs a connection)'
 				: failed
 					? "Live Photo (motion can't be played)"
-					: loading
-						? 'Live Photo (loading…)'
-						: off
-							? 'Kept as still (exports leave the movie out). Hold the photo to play it anyway; click to make it Live again (S)'
-							: 'Live Photo: hold the photo to play; click to keep it as a still (S)'}
+					: undefined /* no tooltip while it works: hovering plays, and the label explains a toggle */}
 			aria-label={off ? 'Kept as still photo' : 'Live Photo'}
 			onpointerenter={onEnter}
 			onpointerleave={onLeave}
