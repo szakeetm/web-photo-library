@@ -173,7 +173,7 @@ public final class ExportService: Sendable {
                     albums: albums[id] ?? [], width: r["width"], height: r["height"])
                 out[id] = Item(id: id, kind: r["kind"], ev: r["editVersion"], dated: r["dated"],
                                trim: ts.flatMap { s in te.map { (s, $0) } },
-                               name: name, motionExt: (r["motionRel"] as String?).map { ($0 as NSString).pathExtension },
+                               name: name, motionExt: (r["stillOnly"] as Bool) ? nil : (r["motionRel"] as String?).map { ($0 as NSString).pathExtension },
                                size: r["size"] ?? 0, motionSize: r["motionSize"] ?? 0, info: info)
             }
             return out

@@ -10,7 +10,7 @@
 	import { folderHref, LOCAL_FOLDERS } from '#lib/sources.ts';
 	import { api, isPhotosRoot, originalUrl, previewUrl, thumbUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
 	import { captureLabel, isoLabel, offsetLabel, isoDateTime } from '#lib/dates.ts';
-	import { app, setFavorite, setArchived, rotatePhotos, pendingTurns, deletePhotos, restoreFromTrash, deleteForever, mayChange, pendingOps, queued, reportError } from '#lib/state.svelte.ts';
+	import { app, setFavorite, setArchived, setStill, rotatePhotos, pendingTurns, deletePhotos, restoreFromTrash, deleteForever, mayChange, pendingOps, queued, reportError } from '#lib/state.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
 	import { page } from '$app/state';
 	import { deleteFlow, deleteKey } from '#lib/deleteFlow.svelte.ts';
@@ -366,6 +366,17 @@
 			void leave((x) => setArchived([x], next));
 			if (next) hint.show('Archived: it is no longer in the Library. Find it in Collections → Archive.');
 		} else setArchived([asset.id], next).catch((e) => reportError(e));
+	}
+
+	/** Keep a Live Photo as a still, or make it Live again (database only; exports follow). In the
+	 *  Live Photos collection, keeping it still takes it out of the view, so the next photo shows. */
+	function toggleStill() {
+		if (!asset || !(asset.live || asset.st) || !mayChange([asset.id])) return;
+		const next = !asset.st;
+		if (next && page.url.pathname === '/live') {
+			void leave((x) => setStill([x], true));
+			hint.show('Kept as a still photo: its Live Photo movie is left out of exports. The original files are unchanged.');
+		} else setStill([asset.id], next).catch((e) => reportError(e));
 	}
 
 	function toggleFavorite() {
@@ -1121,8 +1132,18 @@
 						<dt>File size</dt>
 						<dd>
 							<span class="muted"
-								>{formatBytes(detail.size)}{#if detail.motionSize != null}&nbsp;photo + {formatBytes(detail.motionSize)}&nbsp;Live Photo movie{/if}</span
+								>{formatBytes(detail.size)}{#if detail.motionSize != null}{#if asset.st}&nbsp;photo · Live Photo movie ({formatBytes(
+											detail.motionSize
+										)}) left out{:else}&nbsp;photo + {formatBytes(detail.motionSize)}&nbsp;Live Photo movie{/if}{/if}</span
 							>
+							{#if detail.motionSize != null && (asset.live || asset.st) && net.online}
+								<button class="link adjust" onclick={toggleStill}
+									title={asset.st
+										? 'Show and export it as a Live Photo again'
+										: 'Show and export it as a still photo, without the movie. The original files are not changed.'}
+									>{asset.st ? 'Make Live again' : 'Keep as still'}</button
+								>
+							{/if}
 						</dd>
 					{/if}
 				{/if}

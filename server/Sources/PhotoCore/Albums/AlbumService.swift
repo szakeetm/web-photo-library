@@ -155,6 +155,19 @@ public final class AlbumService: Sendable {
         }
     }
 
+    // MARK: Keep as still
+
+    /// Keeps Live Photos as still photos (or makes them Live again). Only the database changes: the
+    /// motion clip stays in its source, and exports leave it out while the photo is kept still.
+    public func setStillOnly(ids: [String], still: Bool) throws {
+        try db.writer.write { d in
+            for id in ids {
+                try d.execute(sql: "UPDATE asset SET stillOnly = ? WHERE id = ?", arguments: [still, id])
+                try ChangeLog.record(d, entity: "asset", id: id, op: "upsert")
+            }
+        }
+    }
+
     // MARK: Archive
 
     public func setArchived(ids: [String], archived: Bool) throws {

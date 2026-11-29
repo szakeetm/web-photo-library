@@ -36,10 +36,12 @@ public struct CatalogAsset: Codable, Sendable, Equatable {
     public var tr: [Double]? = nil
     /// True when archived (left out of the Library view); absent otherwise.
     public var arc: Bool? = nil
+    /// True for a Live Photo kept as a still (it then has no `live`); absent otherwise.
+    public var st: Bool? = nil
 }
 
 /// Version of the catalog payload. Clients keeping an offline replica discard it when this changes.
-public let catalogFormat = 10
+public let catalogFormat = 11
 
 public struct CatalogSnapshot: Codable, Sendable {
     public var format = catalogFormat
@@ -156,7 +158,7 @@ public final class CatalogService: Sendable {
             args = [String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)]
         }
         let rows = try Row.fetchAll(d, sql: """
-            SELECT a.id, a.width, a.height, a.takenAt, a.tzOffset, a.favorite, a.archived, a.blurhash, a.editVersion, a.mediaFlags, a.addedAt,
+            SELECT a.id, a.width, a.height, a.takenAt, a.tzOffset, a.favorite, a.archived, a.stillOnly, a.blurhash, a.editVersion, a.mediaFlags, a.addedAt,
                    a.lat, a.lon, a.placeId, a.kind, a.duration, a.dateSource = 'photos' AS pd,
                    EXISTS (SELECT 1 FROM motion m WHERE m.assetId = a.id) AS live,
                    EXISTS (SELECT 1 FROM meta_edit me WHERE me.assetId = a.id) AS md,
@@ -181,12 +183,13 @@ public final class CatalogService: Sendable {
                                     folders: Array(Set(folders)).sorted(), name: (rel as NSString).lastPathComponent,
                                     loc: (lat != nil && lon != nil && !(lat == 0 && lon == 0)) ? [round5(lat!), round5(lon!)] : nil,
                                     pl: r["placeId"], pp: people.isEmpty ? nil : people,
-                                    dur: duration.map { ($0 * 10).rounded() / 10 }, live: (r["live"] as Bool) ? true : nil,
+                                    dur: duration.map { ($0 * 10).rounded() / 10 }, live: (r["live"] as Bool) && !(r["stillOnly"] as Bool) ? true : nil,
                                     md: (r["md"] as Bool) ? true : nil, pd: (r["pd"] as Bool) ? true : nil,
                                     mf: (r["mediaFlags"] as Int) == 0 ? nil : r["mediaFlags"],
                                     ad: (r["addedAt"] as Date?).map { Int($0.timeIntervalSince1970) },
                                     tr: (r["trim"] as String?).map { $0.split(separator: ",").compactMap { Double($0) }.map { ($0 * 100).rounded() / 100 } },
-                                    arc: (r["archived"] as Bool) ? true : nil)
+                                    arc: (r["archived"] as Bool) ? true : nil,
+                                    st: (r["live"] as Bool) && (r["stillOnly"] as Bool) ? true : nil)
         }
     }
 

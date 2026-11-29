@@ -348,6 +348,10 @@ public final class AppDatabase: Sendable {
             // Folders now count their videos apart: every device's next sync fetches the folder list.
             try ChangeLog.record(db, entity: "folder", id: "videos", op: "upsert")
         }
+        m.registerMigration("v24-still-only") { db in
+            // A Live Photo kept as a still: the motion clip stays on disk, the app and exports leave it out.
+            try db.execute(sql: "ALTER TABLE asset ADD COLUMN stillOnly BOOLEAN NOT NULL DEFAULT 0")
+        }
         return m
     }
 }

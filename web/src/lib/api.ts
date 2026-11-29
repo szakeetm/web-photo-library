@@ -6,7 +6,7 @@ export type ImageFmt = 'heic' | 'jpeg';
 /** API contract version this client was built against. Must equal the server's `apiVersion`; otherwise the app must update. */
 export const CLIENT_API_VERSION = 8;
 /** Catalog payload format this client understands. */
-export const CATALOG_FORMAT = 10;
+export const CATALOG_FORMAT = 11;
 
 /** Called with the server's API version from every response. */
 let versionListener: ((serverApi: number, updateRequired: boolean) => void) | undefined;
@@ -63,6 +63,8 @@ export interface CatalogAsset {
 	tr?: [number, number];
 	/** archived: left out of the Library view (still in albums, folders, search and the other collections) */
 	arc?: boolean;
+	/** a Live Photo kept as a still (it has no `live` then): the movie stays in its source, exports leave it out */
+	st?: boolean;
 }
 
 /** A date change for several photos: the instant moves by `shift` seconds; with `tzOffset` they get
@@ -755,6 +757,9 @@ export const api = {
 		call<CatalogAsset[]>('/api/assets/meta/revert', { method: 'POST', body: JSON.stringify({ ids }) }),
 	setFavorite: (ids: string[], favorite: boolean) =>
 		call<void>('/api/assets', { method: 'PATCH', body: JSON.stringify({ ids, favorite }) }),
+	/** Keeps Live Photos as stills (or makes them Live again): only the database changes, never the files. */
+	setStill: (ids: string[], still: boolean) =>
+		call<void>('/api/assets/still', { method: 'PATCH', body: JSON.stringify({ ids, still }) }),
 	setArchived: (ids: string[], archived: boolean) =>
 		call<void>('/api/assets/archive', { method: 'PATCH', body: JSON.stringify({ ids, archived }) }),
 	/** Puts photos in the Trash: uploads are moved there, every other photo is only hidden (its files are never touched). */

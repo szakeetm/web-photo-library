@@ -484,6 +484,7 @@ public final class LibraryScanner: @unchecked Sendable {
         } else if old.archived && !new.archivedUserSet {
             new.archived = true
         }
+        new.stillOnly = new.stillOnly || old.stillOnly
         if new.description == nil { new.description = old.description }
         try new.update(d)
         try EditService.relink(d, from: oldId, to: newId, sizeChanged: old.width != new.width || old.height != new.height)

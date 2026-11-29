@@ -268,6 +268,25 @@ export async function setFavorite(ids: string[], favorite: boolean) {
 	app.reload(); // persist to the device copy
 }
 
+/** Keep Live Photos as stills, or make them Live again: shown at once, saved in turn. Only photos
+ *  that have a movie change. */
+export async function setStill(ids: string[], still: boolean) {
+	const chosen = ids.filter((i) => {
+		const a = app.byId.get(i);
+		return a && (still ? a.live : a.st);
+	});
+	if (!chosen.length) return;
+	const flags = (s: boolean) => ({ live: s ? undefined : true, st: s ? true : undefined });
+	patchAssets(chosen, flags(still));
+	try {
+		await queued(chosen, () => api.setStill(chosen, still));
+	} catch (e) {
+		for (const i of chosen) if (!!app.byId.get(i)?.st === still) patchAssets([i], flags(!still));
+		throw e;
+	}
+	app.reload();
+}
+
 /** Archive / unarchive (out of the Library view only): shown at once, saved in turn. */
 export async function setArchived(ids: string[], archived: boolean) {
 	const was = new Map(ids.map((i) => [i, app.byId.get(i)?.arc ?? false]));

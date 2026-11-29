@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Bottom bar for a multi-photo selection.
-	import { app, setFavorite, setArchived, rotatePhotos, addToAlbum, createAlbum, removeFromAlbum, restoreFromTrash, deleteForever, mayChange, reportError } from '#lib/state.svelte.ts';
+	import { app, setFavorite, setArchived, setStill, rotatePhotos, addToAlbum, createAlbum, removeFromAlbum, restoreFromTrash, deleteForever, mayChange, reportError } from '#lib/state.svelte.ts';
 	import { deleteFlow, deleteKey, deleteQuestion } from '#lib/deleteFlow.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { nextFavoriteValue, nextArchiveValue, SELECT_ALL_MAX, selectAllRefused, type Selection } from '#lib/selection.svelte.ts';
@@ -35,6 +35,23 @@
 	const hasPhotos = $derived(ids.some((i) => app.byId.get(i)?.dur == null));
 	const favNext = $derived(nextFavoriteValue(ids.map((i) => app.byId.get(i)?.fav ?? false)));
 	const arcNext = $derived(nextArchiveValue(ids.map((i) => app.byId.get(i)?.arc ?? false)));
+
+	/** Live Photos in the selection: Keep as still applies to those; with none Live but some kept still, it makes them Live again. */
+	const liveCount = $derived(ids.filter((i) => app.byId.get(i)?.live).length);
+	const stillCount = $derived(ids.filter((i) => app.byId.get(i)?.st).length);
+	const stillNext = $derived(liveCount > 0);
+
+	function keepStill() {
+		const next = stillNext;
+		const n = next ? liveCount : stillCount;
+		if (!mayChange(ids) || !okForMany(next ? 'Keep as still' : 'Make Live again')) return;
+		const chosen = [...ids];
+		run(async () => {
+			await setStill(chosen, next);
+			const what = n === 1 ? 'Live Photo' : `${n.toLocaleString()} Live Photos`;
+			hint.show(next ? `Kept ${what} as still: exports leave the movie out. The original files are unchanged.` : `Made ${what} Live again.`);
+		});
+	}
 
 	function archive() {
 		if (!okForMany(arcNext ? 'Archive' : 'Unarchive')) return;
@@ -160,6 +177,11 @@
 		</button>
 		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title={arcNext ? 'Archive' : 'Unarchive'}
 			aria-label={arcNext ? 'Archive' : 'Unarchive'} onclick={archive}><span class:on={!arcNext}><Icon name="archive" /></span></button>
+		{#if liveCount || stillCount}
+			<button class="icon-btn" disabled={busy || !net.online} title={stillNext ? 'Keep as still (no Live Photo movie)' : 'Make Live again'}
+				aria-label={stillNext ? 'Keep as still' : 'Make Live again'} onclick={keepStill}><span class="still" class:on={!stillNext}
+					><Icon name="live" /></span></button>
+		{/if}
 		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Add to album" aria-label="Add to album"
 			onclick={() => (picking = true)}><Icon name="albumAdd" /></button>
 		<button class="icon-btn" disabled={!hasPhotos || busy || !net.online} title="Rotate left (L)" aria-label="Rotate left"
@@ -268,5 +290,21 @@
 	.on {
 		display: inline-flex;
 		color: var(--accent);
+	}
+	/* Keep as still: the Live icon, struck through */
+	.still {
+		position: relative;
+		display: inline-flex;
+	}
+	.still:not(.on)::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: -2px;
+		bottom: -2px;
+		width: 1.75px;
+		background: currentColor;
+		transform: translateX(-50%) rotate(-45deg);
+		border-radius: 1px;
 	}
 </style>

@@ -141,6 +141,7 @@ struct APIRoutes {
     struct AlbumMembers: Decodable { var add: [String]?; var remove: [String]?; var order: [String]? }
     struct FavoriteBody: Decodable { let ids: [String]; let favorite: Bool }
     struct ArchiveBody: Decodable { let ids: [String]; let archived: Bool }
+    struct StillBody: Decodable { let ids: [String]; let still: Bool }
     struct DateChangeBody: Decodable { let ids: [String]; let change: DateChange }
     struct DismissBody: Decodable { let key: String }
     struct KeepDuplicateBody: Decodable { let keep: String; let others: [String] }
@@ -411,6 +412,14 @@ struct APIRoutes {
                 return Response(status: .badRequest)
             }
             try services.albums.setArchived(ids: body.ids, archived: body.archived)
+            return Response(status: .noContent)
+        }
+        // Keep Live Photos as stills (batch): database only; the app and exports leave the motion clip out
+        api.patch("assets/still") { req, ctx in
+            guard let body = try? await req.decode(as: StillBody.self, context: ctx), validIds(body.ids) else {
+                return Response(status: .badRequest)
+            }
+            try services.albums.setStillOnly(ids: body.ids, still: body.still)
             return Response(status: .noContent)
         }
         // Dates the user set (database only; exports write them into the copy)

@@ -48,6 +48,9 @@ public struct Asset: Codable, Sendable, Equatable, FetchableRecord, PersistableR
     public var archived: Bool = false
     /// The user archived or unarchived it here: Takeout sidecars no longer change it.
     public var archivedUserSet: Bool = false
+    /// A Live Photo kept as a still photo: its motion clip stays where it is, but the app shows it as a
+    /// still and exports leave the clip out.
+    public var stillOnly: Bool = false
 
     /// The date isn't the file's: the user's, or Apple Photos' (which the file lacks or has otherwise).
     /// Exports with edits write it into the file.
