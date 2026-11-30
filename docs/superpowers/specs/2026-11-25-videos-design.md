@@ -1,5 +1,8 @@
 # Videos — design
 
+> **Historical.** The original design; later features (more sources, Photos libraries, rclone remotes,
+> backup, Live Photo analysis…) are described in the README, not here.
+
 Status: approved · 2026-11-25
 
 ## Intent

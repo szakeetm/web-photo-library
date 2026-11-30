@@ -124,7 +124,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         state = .stopped("Server stopped (exit \(status)); restarting…")
         Task {
-            try? await Task.sleep(for: .seconds(2))
+            // Stopped on purpose so another server takes the port (scripts/deploy.sh does this)? Then
+            // use that one instead of racing it for the port.
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(500))
+                if quitting || server != nil { return }
+                if await Self.healthy() { state = .external; return }
+            }
             if !quitting, server == nil { await start() }
         }
     }

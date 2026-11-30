@@ -1,5 +1,8 @@
 # Milestone 2 — Fixes, Albums, Favourites, Search, Uploads, Installable App
 
+> **Historical.** This plan was carried out (its checkboxes were not kept up to date); the code and
+> the README describe what exists now. Kept as a record of how the feature was built.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkbox syntax.
 
 **Goal:** Close milestone-1 deferred findings; add virtual albums (+ Takeout album import), favourites,

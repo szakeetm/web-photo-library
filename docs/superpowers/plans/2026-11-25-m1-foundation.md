@@ -1,5 +1,8 @@
 # Milestone 1 — Foundation Implementation Plan
 
+> **Historical.** This plan was carried out (its checkboxes were not kept up to date); the code and
+> the README describe what exists now. Kept as a record of how the feature was built.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A running Mac server that indexes a read-only library folder (hash, sidecar/EXIF/file-date metadata, thumbnails, previews) and a web app with settings (library path via folder browser, refresh jobs), timeline, folders and a photo viewer.

@@ -35,8 +35,9 @@ export default defineConfig({
 	],
 	server: {
 		proxy: { '/api': 'http://127.0.0.1:8787' },
-		// The edit shaders live in ../shaders (shared with the server).
-		fs: { allow: ['..'] }
+		// The edit shaders live in ../shaders (shared with the server); nothing else above web/ is served
+		// (not the deployed/ checkout, not the server's sources).
+		fs: { allow: ['.', '../shaders'] }
 	},
 	test: {
 		include: ['src/**/*.test.ts']

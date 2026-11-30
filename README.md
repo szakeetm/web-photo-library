@@ -161,7 +161,8 @@ Safari tab), with Local mode off; the phone editor shot is older (the Simulator 
 
 ## Requirements
 
-- A Mac with Apple Silicon (macOS 15+), Swift 6 (Xcode or Command Line Tools), Node 20+.
+- A Mac with Apple Silicon (macOS 15+), Swift 6 (Xcode or Command Line Tools), Node 22+ (the web
+  toolchain: Vite 8, Vitest 5, TypeScript 6).
 - For editing: a browser with WebGPU (Safari on iOS / macOS 26, current Chrome).
 - For people: the face recognition model, built once with `tools/face-model/make.sh` (below).
 - Optional: ffmpeg (`brew install ffmpeg`) for video previews of 4K, VP9 and other unplayable videos.
@@ -251,5 +252,23 @@ compare against the same golden images (server: Metal; web: Dawn via the `webgpu
 within 1/255 per channel. After an intended shader change:
 `UPDATE_GOLDENS=1 scripts/test-server.sh --filter EditRender`.
 
-Layout: `server/` (Swift package — `PhotoCore` indexing/DB, `PhotoAPI` HTTP routes, `PhotoServer`
-executable), `web/` (SvelteKit single-page app), `docs/` (design spec and plans).
+**Deploying.** `scripts/deploy.sh [ref]` builds a git ref (default `origin/main`) in its own
+checkout (`deployed/`, git-ignored; `DEPLOY_DIR` puts it elsewhere) and restarts the server on 8787
+from it, so work in progress is never served. One server owns the port: when PhotoServer.app's own
+server holds it, the app is quit and opened again afterwards, and then only opens the photos ("Using
+the server already running"). Anything else on the port is left alone unless `FORCE=1`. The script
+fails when the server that answers isn't the commit it built. Both deploy.sh and build-app.sh stamp
+the build (`build-info.json`), which Settings → About and `/api/health` report.
+
+Layout:
+
+| | |
+|---|---|
+| `server/` | Swift package: `PhotoCore` (indexing, database, jobs, sources, exports, backup), `PhotoAPI` (HTTP routes), `PhotoServer` (executable) |
+| `web/` | SvelteKit single-page app (also the iPhone Home Screen app) |
+| `mac/` | the menu bar app around the server (`scripts/build-app.sh`) |
+| `shaders/` | `edit.wgsl`, the one implementation of the edit maths, and its golden fixtures |
+| `scripts/` | deploy, app bundle, tests, shader generation, icons |
+| `tools/` | helpers outside the server ([tools/README.md](tools/README.md)) |
+| `demo/` | the stock-photo demo library and the screenshot script |
+| `docs/` | backup format; `docs/superpowers/` holds the original design spec and plans (historical) |

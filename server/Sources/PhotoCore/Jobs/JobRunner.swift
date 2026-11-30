@@ -173,7 +173,7 @@ public final class JobRunner: @unchecked Sendable {
         } catch ScanError.cancelled {
             update(id) { $0.state = "cancelled"; $0.endedAt = Date() }
         } catch {
-            let text = (error as? CustomStringConvertible)?.description ?? error.localizedDescription
+            let text = String(describing: error)
             update(id) { $0.state = "failed"; $0.endedAt = Date(); $0.error = text }
         }
     }
@@ -216,7 +216,7 @@ public final class JobRunner: @unchecked Sendable {
     }
 
     private func execute(id: Int64, kind: JobKind) throws -> String {
-        let cancelled = { [self] in isCancelled(id) }
+        let cancelled: @Sendable () -> Bool = { [self] in isCancelled(id) }
         switch kind {
         case .detectChanges, .reindex:
             // The library must be readable; the uploads folder is optional and its problems are only reported.
@@ -406,7 +406,7 @@ public final class JobRunner: @unchecked Sendable {
     /// Analyses up to `liveBatch` Live Photo clips (one at a time, see LiveAnalysis.analyze); clips on
     /// remote sources are fetched ahead in chunks. Progress is over all Live Photos, so it reads the
     /// same across batches. What's done is stored per photo, so a stop (turned off, restart) loses nothing.
-    private func analyzeLivePhotos(id: Int64, isCancelled: @escaping () -> Bool) throws -> String {
+    private func analyzeLivePhotos(id: Int64, isCancelled: @escaping @Sendable () -> Bool) throws -> String {
         guard (try? settings.get(.liveAnalysisEnabled)) ?? true else { return "Live Photo analysis is turned off." }
         let catalog = CatalogService(db: db, settings: settings)
         let all = try LiveAnalysis.pending(db)
@@ -489,7 +489,7 @@ public final class JobRunner: @unchecked Sendable {
 
     /// One pass per photo: the preview is decoded once for text (OCR) and fingerprints (duplicates).
     /// Videos are only marked done.
-    private func scanObjects(id: Int64, isCancelled: @escaping () -> Bool) throws -> String {
+    private func scanObjects(id: Int64, isCancelled: @escaping @Sendable () -> Bool) throws -> String {
         guard (try? settings.get(.objectsEnabled)) ?? true else { return "Analyse photos is turned off." }
         let texts = TextService(db: db)
         let duplicates = DuplicateService(db: db)
@@ -553,7 +553,7 @@ public final class JobRunner: @unchecked Sendable {
     /// Photos between refreshes of the people's centres during a faces scan.
     static let centroidRefresh = 250
 
-    private func scanFaces(id: Int64, isCancelled: @escaping () -> Bool) throws -> String {
+    private func scanFaces(id: Int64, isCancelled: @escaping @Sendable () -> Bool) throws -> String {
         guard (try? settings.get(.facesEnabled)) ?? true else { return "Face recognition is turned off." }
         guard let dataDir else { throw FaceError.modelMissing("no data location") }
         if analyzer == nil { analyzer = try FaceAnalyzer(dataDir: dataDir) }
@@ -644,7 +644,7 @@ public final class JobRunner: @unchecked Sendable {
 
     /// Preview + thumbnail (+ BlurHash) per photo, newest first, one decode of the original each.
     @discardableResult
-    private func generateDerivatives(id: Int64, isCancelled: @escaping () -> Bool) throws -> [String] {
+    private func generateDerivatives(id: Int64, isCancelled: @escaping @Sendable () -> Bool) throws -> [String] {
         let bases = Dictionary(uniqueKeysWithValues: try roots())
         let store = derivatives()
         let rows = try db.writer.read { d in

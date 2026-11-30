@@ -1,8 +1,12 @@
 import Foundation
+import PhotoCore
 
-/// Which source the running server was built from: the git commit of the checkout it runs from
-/// (override with PHOTOSERVER_COMMIT / PHOTOSERVER_COMMIT_DATE, e.g. for a packaged app).
-public struct BuildInfo: Sendable, Encodable {
+/// Which source the running server was built from. In order:
+/// 1. PHOTOSERVER_COMMIT / PHOTOSERVER_COMMIT_DATE in the environment;
+/// 2. `build-info.json` written when it was built, beside the executable (scripts/deploy.sh) or in
+///    the app bundle's Resources (scripts/build-app.sh): what was compiled, even once the checkout moved on;
+/// 3. the git checkout of the sources (a development build, `swift run`).
+public struct BuildInfo: Sendable, Codable {
     public let commit: String?
     /// ISO-8601 commit date.
     public let commitDate: String?
@@ -16,6 +20,14 @@ public struct BuildInfo: Sendable, Encodable {
         if let c = env["PHOTOSERVER_COMMIT"], !c.isEmpty {
             return BuildInfo(commit: c, commitDate: env["PHOTOSERVER_COMMIT_DATE"], dirty: false)
         }
+        if let dir = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent() {
+            // beside the binary (deploy.sh), or in the app bundle's Resources (Contents/Helpers/PhotoServer)
+            for url in [dir.appendingPathComponent("build-info.json"), dir.appendingPathComponent("../Resources/build-info.json")] {
+                if let data = try? Data(contentsOf: url), let stamped = try? JSONDecoder().decode(BuildInfo.self, from: data) {
+                    return stamped
+                }
+            }
+        }
         let sourceDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
         guard let log = git(["log", "-1", "--format=%h%n%cI"], in: sourceDir) else {
             return BuildInfo(commit: nil, commitDate: nil, dirty: false)
@@ -27,17 +39,8 @@ public struct BuildInfo: Sendable, Encodable {
     }
 
     static func git(_ args: [String], in dir: String) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-C", dir] + args
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = try? ProcessOutput.run(URL(fileURLWithPath: "/usr/bin/git"), ["-C", dir] + args), r.status == 0 else { return nil }
+        return String(decoding: r.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public var label: String {

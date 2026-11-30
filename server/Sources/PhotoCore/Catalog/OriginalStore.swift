@@ -18,7 +18,7 @@ public protocol OriginalStore: Sendable {
     /// The remote source the original would be fetched from before it can be read; nil when it is
     /// on this Mac already. Never fetches.
     func pendingFetch(id: String) throws -> RemoteSource?
-    func prefetch(ids: [String], motionIds: [String], isCancelled: @escaping () -> Bool)
+    func prefetch(ids: [String], motionIds: [String], isCancelled: @escaping @Sendable () -> Bool)
 }
 
 /// Runs blocking work (a fetch from a remote, a process) off the cooperative thread pool, whose few
@@ -41,7 +41,7 @@ extension OriginalStore {
     public func pendingFetch(id: String) throws -> RemoteSource? { nil }
     /// Gets many originals (and Live Photo clips) onto this Mac ahead of reading them, in as few
     /// transfers as the store can; afterwards `original`/`motion` find them there. Best effort.
-    public func prefetch(ids: [String], motionIds: [String], isCancelled: @escaping () -> Bool) {}
+    public func prefetch(ids: [String], motionIds: [String], isCancelled: @escaping @Sendable () -> Bool) {}
 }
 
 public enum OriginalStores {
@@ -96,7 +96,7 @@ public struct LocalOriginalStore: OriginalStore {
     /// Originals and motion clips that are only on remote sources are fetched with one batched rclone
     /// copy per source (parallel transfers, one process) instead of one `copyto` each. What fails here
     /// is simply fetched one by one when it's read.
-    public func prefetch(ids: [String], motionIds: [String], isCancelled: @escaping () -> Bool) {
+    public func prefetch(ids: [String], motionIds: [String], isCancelled: @escaping @Sendable () -> Bool) {
         guard let dataDir = db.directory, let rclone = Rclone.locate() else { return }
         // remote root → (relPath, the file on this Mac once fetched)
         var wanted: [String: [(rel: String, url: URL)]] = [:]

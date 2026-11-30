@@ -1,5 +1,8 @@
 # Milestones 3 + 4 — Offline mode, photo editor
 
+> **Historical.** This plan was carried out (its checkboxes were not kept up to date); the code and
+> the README describe what exists now. Kept as a record of how the feature was built.
+
 **Goal:** M3: the app launches and browses offline (catalog replica, image cache, downloaded
 albums, view-only offline mode, storage screen). M4: non-destructive editor whose preview matches
 the export by construction (one WGSL pipeline run by WebGPU in the browser and by Metal on the

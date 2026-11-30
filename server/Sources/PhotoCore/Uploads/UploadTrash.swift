@@ -22,11 +22,10 @@ public struct TrashItem: Codable, Sendable {
 
 /// The Trash for deleted uploads, kept in the uploads folder itself: deleting moves a photo's files
 /// to `<uploads>/.trash/<id>/<original path>` (hidden, so scans ignore it) and hides the photo.
-/// Restoring moves them back; deleting for good (by hand or after `keepDays`) removes them from disk.
+/// Restoring moves them back; deleting for good (only by hand) removes them from disk.
 /// Photos with any file outside the uploads folder (i.e. in the library) are refused, so the
 /// library is never touched.
 public enum UploadTrash {
-    public static let keepDays = 30
     public static let dirName = ".trash"
 
     static func trashedRel(_ id: String, _ rel: String) -> String { "\(dirName)/\(id)/\(rel)" }
@@ -91,15 +90,6 @@ public enum UploadTrash {
         let inTrash = Set(try db.writer.read { try String.fetchAll($0, sql: "SELECT assetId FROM trash WHERE virtual = 0") })
         let chosen = ids.map { Set($0).intersection(inTrash) } ?? inTrash
         return try purge(ids: Array(chosen), db: db, uploadsRoot: uploadsRoot)
-    }
-
-    /// Deletes for good what has been in the Trash longer than `keepDays`.
-    public static func expire(db: AppDatabase, uploadsRoot: URL, now: Date = Date()) throws -> [String] {
-        let cutoff = now.addingTimeInterval(-Double(keepDays) * 86_400)
-        let old = try db.writer.read {
-            try String.fetchAll($0, sql: "SELECT assetId FROM trash WHERE virtual = 0 AND trashedAt < ?", arguments: [cutoff])
-        }
-        return try purge(ids: old, db: db, uploadsRoot: uploadsRoot)
     }
 
     /// The photos' files and catalog rows, after checking every one is an upload.

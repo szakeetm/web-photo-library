@@ -404,7 +404,7 @@ public final class BackupService: @unchecked Sendable {
                                          uploads: uploadsPath)
             report.ok = true
         } catch {
-            report.error = (error as? CustomStringConvertible)?.description ?? error.localizedDescription
+            report.error = String(describing: error)
         }
         report.finishedAt = Date()
         try settings.set(.lastBackup, report)
@@ -487,7 +487,7 @@ public final class BackupService: @unchecked Sendable {
             }, uniquingKeysWith: { a, _ in a })
         } else {
             do { found = try rclone.sizes(in: s.path, files: s.samples.map(\.path)) } catch {
-                return .init(title: title, ok: false, detail: "\(s.path): \((error as? CustomStringConvertible)?.description ?? "not reachable")")
+                return .init(title: title, ok: false, detail: "\(s.path): \(String(describing: error))")
             }
         }
         let matching = s.samples.filter { found[$0.path] == $0.size }.count

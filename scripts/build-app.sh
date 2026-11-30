@@ -33,6 +33,13 @@ cp $REPO/mac/.build/release/PhotoServerApp $APP/Contents/MacOS/
 cp $SERVER_BIN/PhotoServer $APP/Contents/Helpers/
 # SwiftPM resource bundles are looked up next to the executable.
 for b in $SERVER_BIN/*.bundle(N); do cp -R $b $APP/Contents/Helpers/; done
+# What was compiled (the server reads it in Resources, beside Helpers/; otherwise it would ask git about the
+# checkout as it is when the app runs, not as it was built). Built from the working tree: local
+# changes to the server or web app count as "dirty".
+DIRTY=false
+[[ -n $(git -C $REPO status --porcelain --untracked-files=no -- server web) ]] && DIRTY=true
+printf '{"commit":"%s","commitDate":"%s","dirty":%s}\n' "$(git -C $REPO rev-parse --short HEAD)" \
+	"$(git -C $REPO log -1 --format=%cI)" $DIRTY > $APP/Contents/Resources/build-info.json
 cp -R $REPO/web/build $APP/Contents/Resources/web
 
 # App icon from the web app's icon.

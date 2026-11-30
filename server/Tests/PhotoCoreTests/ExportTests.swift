@@ -158,7 +158,8 @@ import GRDB
         var o = ExportOptions()
         o.library = true
         let entries = try ex.plan(o)
-        let root = try #require(try SettingsStore(db: db).get(.libraryPath)).map { URL(fileURLWithPath: $0) }!
+        let lib: String? = try SettingsStore(db: db).get(.libraryPath)
+        let root = URL(fileURLWithPath: try #require(lib))
         return (ex, entries, root)
     }
 

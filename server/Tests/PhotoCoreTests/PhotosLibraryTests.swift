@@ -94,7 +94,7 @@ import Testing
         #expect(try catalog.originals.original(id: rows[0].assetId)?.path == e.library.appendingPathComponent("originals/A/AAAA-1.jpeg").path)
         #expect(try catalog.originalName(id: rows[1].assetId) == "IMG_0002.JPG")
         // the album, oldest first; folders of albums aren't albums
-        let albums = try AlbumService(db: e.db, settings: e.settings)
+        let albums = AlbumService(db: e.db, settings: e.settings)
         let album = try #require(try e.db.writer.read { try Row.fetchOne($0, sql: "SELECT id, title FROM album WHERE source = 'photos'") })
         #expect(album["title"] as String == "Japan")
         #expect(try albums.members(id: album["id"]) == [rows[0].assetId, rows[1].assetId])

@@ -265,7 +265,7 @@ extension APIRoutes {
                         let cancelled = registry.isCancelled(id)
                         registry.update(id) {
                             $0.state = cancelled ? "cancelled" : "failed"
-                            $0.error = (error as? CustomStringConvertible)?.description ?? error.localizedDescription
+                            $0.error = String(describing: error)
                         }
                     }
                 }
@@ -373,7 +373,7 @@ extension APIRoutes {
                     } catch {
                         registry.update(id) {
                             $0.state = $0.cancelled ? "cancelled" : "failed"
-                            $0.error = (error as? CustomStringConvertible)?.description ?? error.localizedDescription
+                            $0.error = String(describing: error)
                         }
                         await pipe.finish(throwing: error)
                     }

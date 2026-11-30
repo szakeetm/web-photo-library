@@ -37,7 +37,7 @@ public final class RemoteScanner: @unchecked Sendable {
         let listed: [Rclone.RemoteFile]
         status?("Listing the files in \(source.path)…")
         do { listed = try rclone.files(source.path) } catch {
-            throw ScanError.rootUnreadable("\(source.path): \((error as? CustomStringConvertible)?.description ?? error.localizedDescription)")
+            throw ScanError.rootUnreadable("\(source.path): \(String(describing: error))")
         }
         if isCancelled() { throw ScanError.cancelled }
         try FileManager.default.createDirectory(at: mirror, withIntermediateDirectories: true)
@@ -118,7 +118,7 @@ public final class RemoteScanner: @unchecked Sendable {
             } catch RcloneError.cancelled {
                 throw ScanError.cancelled
             } catch {
-                report.errors.append("Could not fetch \(batchDirs.sorted().first ?? "") from \(source.path): \((error as? CustomStringConvertible)?.description ?? "")")
+                report.errors.append("Could not fetch \(batchDirs.sorted().first ?? "") from \(source.path): \(String(describing: error))")
                 done += batch.count
                 progress(done, todo.count)
                 continue

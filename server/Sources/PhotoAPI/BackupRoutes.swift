@@ -50,7 +50,7 @@ extension APIRoutes {
     /// Points a folder on this Mac that was moved at its new place, keeping its photos; then scans it.
     func relocateLocal(_ root: String, _ path: String) async throws -> Response {
         do {
-            let done = try await blocking {
+            let done: Void? = try await blocking {
                 try services.jobs.whileNoJobRuns {
                     try SourceRelocation.relocateLocal(root: root, to: path, db: services.db, services.settings, dataDir: services.paths.dataDir)
                 }
@@ -178,7 +178,7 @@ extension APIRoutes {
                 guard let entry = try await blocking({ try r.stat(path) }), entry.IsDir else {
                     return errorResponse(.badRequest, "\(path) isn't a folder rclone can read.")
                 }
-                let done = try await blocking {
+                let done: Void? = try await blocking {
                     try services.jobs.whileNoJobRuns {
                         try SourceRelocation.relocateRemote(id: id, to: path, db: services.db, services.settings) { files in
                             Set(try r.sizes(in: path, files: files).keys)
@@ -290,10 +290,10 @@ extension APIRoutes {
             let restart = services.restart
             Thread.detachNewThread {
                 do {
-                    try backup.restore(body.location)
+                    _ = try backup.restore(body.location)   // checked above (inspection)
                     DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { restart() }
                 } catch {
-                    restoreError.set((error as? CustomStringConvertible)?.description ?? error.localizedDescription)
+                    restoreError.set(String(describing: error))
                 }
             }
             for _ in 0..<20 where backup.current == nil { try await Task.sleep(for: .milliseconds(10)) }

@@ -4,9 +4,14 @@
 #   scripts/deploy.sh              # latest origin/main
 #   scripts/deploy.sh <ref>        # a branch, tag or commit (e.g. main, db99023)
 #
-# The live server runs from its own checkout (a git worktree in deployed/ inside this repo, git-ignored),
-# so work in progress in the main checkout is never served. Everything is built first; the running
-# server is only stopped once both builds succeeded. Settings: DEPLOY_DIR, PORT (8787), LOG.
+# The live server runs from its own checkout (a git worktree, by default deployed/ inside this repo,
+# git-ignored), so work in progress in the main checkout is never served. Everything is built first;
+# the running server is only stopped once both builds succeeded.
+#
+# The port belongs to one server. When PhotoServer.app's own server holds it, the app is quit first
+# and opened again afterwards: it then finds this server running and only opens the photos (its
+# menu says "Using the server already running"). Any other process on the port is left alone unless
+# FORCE=1. Settings: DEPLOY_DIR, PORT (8787), LOG, FORCE.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,11 +19,16 @@ DEPLOY_DIR=${DEPLOY_DIR:-$REPO/deployed}
 PORT=${PORT:-8787}
 LOG=${LOG:-$HOME/Library/Logs/PhotoServer.log}
 REF=${1:-origin/main}
+APP_ID=local.photoserver.app
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+fail() { echo "$*" >&2; exit 1; }
 
 step "Fetching"
-git -C "$REPO" fetch --quiet origin
+if ! git -C "$REPO" fetch --quiet origin; then
+	# offline: a local ref still deploys; origin/… would be stale, so say so
+	echo "Warning: could not fetch from origin; deploying $REF as this checkout knows it." >&2
+fi
 
 if [ ! -d "$DEPLOY_DIR" ]; then
 	step "Creating the deploy checkout at $DEPLOY_DIR"
@@ -34,35 +44,66 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 fi
 git checkout --quiet --detach "$REF"
 git log -1 --format='%h  %s  (%cr)'
+WANT=$(git rev-parse --short HEAD)
 
 step "Building the web app"
 cd "$DEPLOY_DIR/web"
-# Share the main checkout's dependencies (installed there by npm install).
-if [ ! -e node_modules ]; then ln -s "$REPO/web/node_modules" node_modules; fi
+# The main checkout's dependencies are shared while both lockfiles agree; otherwise this checkout
+# gets its own, exactly as its lockfile says.
+if cmp -s package-lock.json "$REPO/web/package-lock.json" && [ -d "$REPO/web/node_modules" ]; then
+	if [ ! -L node_modules ]; then rm -rf node_modules; ln -s "$REPO/web/node_modules" node_modules; fi
+else
+	echo "package-lock.json differs from the main checkout's: installing this checkout's own dependencies."
+	[ -L node_modules ] && rm node_modules
+	npm ci --silent
+fi
 npm run build --silent
 
 step "Building the server (release)"
 cd "$DEPLOY_DIR/server"
 swift build -c release
+# What was compiled, for /api/health and Settings → About (BuildInfo reads it beside the binary).
+printf '{"commit":"%s","commitDate":"%s","dirty":false}\n' "$WANT" "$(git log -1 --format=%cI)" > .build/release/build-info.json
 
 step "Restarting on port $PORT"
+REOPEN_APP=0
 OLD=$(lsof -tiTCP:"$PORT" -sTCP:LISTEN || true)
 if [ -n "$OLD" ]; then
-	kill $OLD
-	for _ in $(seq 1 50); do lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null || break; sleep 0.1; done
+	# the program's own file (its command line may be a relative path)
+	CMD=$(lsof -a -p "$OLD" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+	OURS=$(cd "$DEPLOY_DIR/server" && realpath .build/release/PhotoServer 2>/dev/null || true)
+	case "$CMD" in
+		"$OURS") ;;   # the server deployed last time
+		*PhotoServer.app/Contents/Helpers/PhotoServer*)
+			# The app would start its own server again as soon as this one stops.
+			echo "PhotoServer.app is serving port $PORT: quitting it (it's opened again afterwards)."
+			osascript -e "tell application id \"$APP_ID\" to quit" >/dev/null 2>&1 || true
+			REOPEN_APP=1 ;;
+		*)
+			[ "${FORCE:-0}" = 1 ] || fail "Port $PORT is held by another program (pid $OLD: $CMD). Stop it, or run with FORCE=1." ;;
+	esac
+	kill $OLD 2>/dev/null || true
+	for _ in $(seq 1 100); do lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null || break; sleep 0.1; done
+	if lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null; then
+		echo "The old server didn't stop within 10 s: killing it."
+		kill -9 $(lsof -tiTCP:"$PORT" -sTCP:LISTEN) 2>/dev/null || true
+		sleep 0.5
+	fi
+	lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null && fail "Port $PORT is still in use; not starting."
 fi
 mkdir -p "$(dirname "$LOG")"
-PORT=$PORT nohup .build/release/PhotoServer >>"$LOG" 2>&1 </dev/null &
+PORT=$PORT nohup "$DEPLOY_DIR/server/.build/release/PhotoServer" >>"$LOG" 2>&1 </dev/null &
 disown
 
-for _ in $(seq 1 100); do
+for _ in $(seq 1 150); do
 	if HEALTH=$(curl -sf "http://127.0.0.1:$PORT/api/health"); then
 		echo "$HEALTH"
-		WANT=$(git rev-parse --short HEAD)
 		case "$HEALTH" in
-			*"\"commit\":\"$WANT"*) printf '\n\033[32mRunning %s on http://127.0.0.1:%s\033[0m (log: %s)\n' "$WANT" "$PORT" "$LOG" ;;
-			*) echo "Warning: the server reports a different commit than $WANT." >&2 ;;
+			*"\"commit\":\"$WANT"*) ;;
+			*) fail "The server on port $PORT reports a different commit than $WANT: another server took the port." ;;
 		esac
+		if [ $REOPEN_APP = 1 ]; then open -g -b "$APP_ID" || true; fi
+		printf '\n\033[32mRunning %s on http://127.0.0.1:%s\033[0m (log: %s)\n' "$WANT" "$PORT" "$LOG"
 		exit 0
 	fi
 	sleep 0.2

@@ -436,7 +436,7 @@ public final class ExportService: Sendable {
     public static let prefetchBatch = 50
 
     /// Gets the originals these entries are made from onto this Mac in one go (see `OriginalStore.prefetch`).
-    public func prefetch(_ entries: some Sequence<ExportEntry>, isCancelled: @escaping () -> Bool) {
+    public func prefetch(_ entries: some Sequence<ExportEntry>, isCancelled: @escaping @Sendable () -> Bool) {
         var ids: [String] = [], motion: [String] = []
         for e in entries {
             switch e.source {

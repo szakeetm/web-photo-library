@@ -1,12 +1,22 @@
-.superpowers/
+# macOS
 .DS_Store
-server/.build/
-server/.swiftpm/
+
+# builds (SwiftPM anywhere: server/, mac/, or a stray `swift build` at the root)
+.build/
+.swiftpm/
+*.xcodeproj
+mac/build/
 web/node_modules/
 web/build/
 web/.svelte-kit/
-*.xcodeproj
-mac/.build/
-mac/build/
-mac/.swiftpm/
+
+# Python tools
+__pycache__/
+
+# the live server's checkout (scripts/deploy.sh)
 deployed/
+
+# local Claude Code state (launch.json, the dev-server preview, is shared)
+.claude/*
+!.claude/launch.json
+.superpowers/

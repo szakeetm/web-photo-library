@@ -135,14 +135,13 @@ import CoreGraphics
     }
 
     @Test func parallelForVisitsEachIndexOnceWithBoundedWorkers() {
-        let lock = NSLock()
-        var seen = [Int](), active = 0, peak = 0
+        let state = LockedBox((seen: [Int](), active: 0, peak: 0))
         parallelFor(100, workers: 3) { i in
-            lock.lock(); active += 1; peak = max(peak, active); lock.unlock()
+            state.mutate { $0.active += 1; $0.peak = max($0.peak, $0.active) }
             usleep(500)
-            lock.lock(); active -= 1; seen.append(i); lock.unlock()
+            state.mutate { $0.active -= 1; $0.seen.append(i) }
         }
-        #expect(seen.sorted() == Array(0..<100))
-        #expect(peak <= 3)
+        #expect(state.value.seen.sorted() == Array(0..<100))
+        #expect(state.value.peak <= 3)
     }
 }

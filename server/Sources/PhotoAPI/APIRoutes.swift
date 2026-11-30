@@ -772,7 +772,7 @@ struct APIRoutes {
                         do { try services.jobs.render(assetId: id, source: fileURL) } catch {
                             FileHandle.standardError.write(Data("upload \(rel): thumbnails not made: \(error)\n".utf8))
                         }
-                        try? PlaceService(db: services.db).geocodePending(ids: [id])
+                        _ = try? PlaceService(db: services.db).geocodePending(ids: [id])
                         services.jobs.enqueueFacesIfNeeded()
                         return try services.catalog.catalogAsset(id: id)
                     }

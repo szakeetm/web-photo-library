@@ -118,7 +118,7 @@ struct BackupTests {
         // the disk is lost: restoring brings the Trash back too
         try fm.removeItem(at: e.uploads)
         try fm.createDirectory(at: e.uploads, withIntermediateDirectories: true)
-        try e.service.restore(e.remote)
+        _ = try e.service.restore(e.remote)
         #expect(fm.fileExists(atPath: trashed.path))
     }
 
@@ -129,7 +129,7 @@ struct BackupTests {
         // after the backup: an album is added and an upload is lost
         try e.db.writer.write { try $0.execute(sql: "INSERT INTO album (id, title, createdAt) VALUES (2, 'Later', ?)", arguments: [Date()]) }
         try FileManager.default.removeItem(at: e.uploads.appendingPathComponent("one.jpg"))
-        try e.service.restore(e.remote)
+        _ = try e.service.restore(e.remote)
         #expect(FileManager.default.fileExists(atPath: e.uploads.appendingPathComponent("one.jpg").path))
         try e.db.writer.close()
 
@@ -163,7 +163,7 @@ struct BackupTests {
         m.version = 1; m.databaseFile = nil; m.databaseStoredBytes = nil
         try BackupService.encoder.encode(m).write(to: url)
         #expect(try e.service.inspect(e.remote).canRestore)
-        try e.service.restore(e.remote)
+        _ = try e.service.restore(e.remote)
         try e.db.writer.close()
         #expect(try BackupService.applyStagedRestore(e.paths))
         let db = try AppDatabase(path: e.paths.databaseURL.path)

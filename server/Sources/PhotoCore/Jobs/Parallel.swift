@@ -1,7 +1,7 @@
 import Foundation
 
 /// Runs `body` for every index in 0..<count on at most `workers` threads.
-public func parallelFor(_ count: Int, workers: Int, _ body: (Int) -> Void) {
+public func parallelFor(_ count: Int, workers: Int, _ body: @Sendable (Int) -> Void) {
     guard count > 0 else { return }
     let next = Counter()
     DispatchQueue.concurrentPerform(iterations: max(1, min(workers, count))) { _ in
