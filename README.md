@@ -238,7 +238,7 @@ identity to reach it.
 
 ```sh
 scripts/test-server.sh        # server tests (Swift Testing)
-demo/take-screenshots.sh      # README screenshots from the demo library (after a release build)
+demo/take-screenshots.sh      # README screenshots from the demo library (after a release build; unchanged ones are kept)
 cd web && npm test            # web unit tests
 cd web && npm run dev         # Vite dev server, proxies /api to 127.0.0.1:8787
 PHOTOSERVER_HOME=/tmp/ps2 PORT=8799 WEB_ROOT=/tmp/web2 server/.build/release/PhotoServer   # second instance

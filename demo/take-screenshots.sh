@@ -66,7 +66,27 @@ cd $REPO/demo
 [[ -d node_modules ]] || npm install --silent
 OUT=$DEMO/shots && mkdir -p $OUT
 node screenshots.mjs $BASE $OUT $DEMO/upload-samples ${1:-}
+# Only screenshots that look different replace the committed ones: re-encoding an unchanged screen still
+# changes every byte, and each such commit stays in git history for good. Same: brightness SSIM ≥ 0.999
+# (a plain re-encode scores ~0.9994; a changed word of text in a 1440×900 shot already falls below).
+same() {
+	command -v ffmpeg >/dev/null || return 1
+	local ssim
+	ssim=$(ffmpeg -hide_banner -nostats -i "$1" -i "$2" -lavfi "[0][1]scale2ref[a][b];[a][b]ssim" -f null - 2>&1 |
+		sed -n 's/.*SSIM Y:\([0-9.]*\).*/\1/p' | tail -1)
+	[[ -n $ssim ]] && (( ssim >= 0.999 ))
+}
+changed=() kept=()
 for f in $OUT/*.png; do
-	sips -s format jpeg -s formatOptions 82 $f --out $REPO/docs/screenshots/${f:t:r}.jpg >/dev/null
+	dest=$REPO/docs/screenshots/${f:t:r}.jpg
+	tmp=$OUT/${f:t:r}.jpg
+	sips -s format jpeg -s formatOptions 82 $f --out $tmp >/dev/null
+	if [[ -f $dest ]] && same $tmp $dest; then
+		kept+=${f:t:r}
+	else
+		mv $tmp $dest
+		changed+=${f:t:r}
+	fi
 done
-echo "Updated: $(cd $OUT && ls *.png | sed 's/\.png$//' | tr '\n' ' ')"
+echo "Updated: ${changed[*]:-none}"
+(( ${#kept} )) && echo "Unchanged (kept as committed): ${kept[*]}"
