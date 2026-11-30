@@ -188,11 +188,8 @@ struct APIRoutes {
                 guard (try? FileManager.default.contentsOfDirectory(atPath: p)) != nil else {
                     return errorResponse(.badRequest, "Folder is not readable: \(p). Grant PhotoServer Full Disk Access.")
                 }
-                if PathOverlap.overlaps(p, services.paths.dataDir.path) {
-                    return errorResponse(.badRequest, "The library can't contain the app's data location (\(services.paths.dataDir.path)), or be inside it.")
-                }
-                if let up = try services.settings.get(.uploadsPath), PathOverlap.overlaps(p, up) {
-                    return errorResponse(.badRequest, "The library and the uploads folder can't contain each other.")
+                if let hit = try SourcePaths.overlap(p, services.settings, dataDir: services.paths.dataDir, except: [Roots.library]) {
+                    return errorResponse(.badRequest, "The library can't contain \(hit.label), or be inside it.")
                 }
                 try services.settings.set(.libraryPath, p)
             }
@@ -200,11 +197,9 @@ struct APIRoutes {
                 if u.isEmpty {
                     try services.settings.set(.uploadsPath, nil)
                 } else {
-                    if PathOverlap.overlaps(u, services.paths.dataDir.path) {
-                        return errorResponse(.badRequest, "The uploads folder can't contain the app's data location, or be inside it.")
-                    }
-                    if let lib = try services.settings.get(.libraryPath), PathOverlap.overlaps(u, lib) {
-                        return errorResponse(.badRequest, "The uploads folder must be outside the library (the library is never written to).")
+                    // Sources are never written to, and uploads must not be indexed twice.
+                    if let hit = try SourcePaths.overlap(u, services.settings, dataDir: services.paths.dataDir, except: [Roots.uploads]) {
+                        return errorResponse(.badRequest, "The uploads folder can't contain \(hit.label), or be inside it.")
                     }
                     // Symlinks only resolve once the folder exists: create it, re-check the real path,
                     // and undo the creation if it turns out to be inside the library or data location.
@@ -213,17 +208,19 @@ struct APIRoutes {
                         var parent = URL(fileURLWithPath: u).deletingLastPathComponent()
                         while !FileManager.default.fileExists(atPath: parent.path) { parent.deleteLastPathComponent() }
                         let real = PathOverlap.normalized(parent.path)
-                        if let lib = try services.settings.get(.libraryPath).map(PathOverlap.normalized), real == lib || real.hasPrefix(lib + "/") {
-                            return errorResponse(.badRequest, "The uploads folder must be outside the library (the library is never written to).")
+                        let inside = try SourcePaths.all(services.settings, dataDir: services.paths.dataDir).first {
+                            $0.root != Roots.uploads && { let x = PathOverlap.normalized($0.path); return real == x || real.hasPrefix(x + "/") }($0)
+                        }
+                        if let inside {
+                            return errorResponse(.badRequest, "The uploads folder can't be inside \(inside.label).")
                         }
                     }
                     do { try FileManager.default.createDirectory(atPath: u, withIntermediateDirectories: true) } catch {
                         return errorResponse(.badRequest, "Cannot create \(u).")
                     }
-                    let lib = try services.settings.get(.libraryPath)
-                    if (lib.map { PathOverlap.overlaps(u, $0) } ?? false) || PathOverlap.overlaps(u, services.paths.dataDir.path) {
+                    if let hit = try SourcePaths.overlap(u, services.settings, dataDir: services.paths.dataDir, except: [Roots.uploads]) {
                         if !existed { try? FileManager.default.removeItem(atPath: u) }
-                        return errorResponse(.badRequest, "The uploads folder must be outside the library and the data location.")
+                        return errorResponse(.badRequest, "The uploads folder can't contain \(hit.label), or be inside it.")
                     }
                     guard FileManager.default.isWritableFile(atPath: u) else {
                         return errorResponse(.badRequest, "The uploads folder is not writable: \(u).")
@@ -740,8 +737,12 @@ struct APIRoutes {
         let services = self.services
         return try await uploadLocks.withLock(received.sha256) {
             do {
-                // uploading a photo that is in the Trash brings it back
-                _ = try UploadTrash.restore(ids: [received.sha256], db: services.db, uploadsRoot: root)
+                // Uploading a photo that is in the Trash brings it back: an upload moved there, or the same
+                // photo from another source only hidden (even one deleted for good: it's wanted again).
+                try await services.db.writer.write { d in
+                    try d.execute(sql: "UPDATE trash SET forever = 0 WHERE assetId = ? AND virtual = 1", arguments: [received.sha256])
+                }
+                _ = try PhotoTrash.restore(ids: [received.sha256], db: services.db, uploadsRoot: root)
                 if let existing = try services.catalog.catalogAsset(id: received.sha256) {
                     try? FileManager.default.removeItem(at: received.tempURL)
                     return try json(UploadResponse(asset: existing, duplicate: true))
@@ -760,7 +761,10 @@ struct APIRoutes {
                         if let clientMTime { try? FileManager.default.setAttributes([.modificationDate: clientMTime], ofItemAtPath: fileURL.path) }
                         let scanner = LibraryScanner(db: services.db, root: root, rootName: Roots.uploads)
                         let id = try scanner.indexFile(relPath: rel)
-                        try? services.jobs.render(assetId: id, source: fileURL)
+                        // the catalog shows it either way; Detect changes makes what's missing later
+                        do { try services.jobs.render(assetId: id, source: fileURL) } catch {
+                            FileHandle.standardError.write(Data("upload \(rel): thumbnails not made: \(error)\n".utf8))
+                        }
                         try? PlaceService(db: services.db).geocodePending(ids: [id])
                         services.jobs.enqueueFacesIfNeeded()
                         return try services.catalog.catalogAsset(id: id)

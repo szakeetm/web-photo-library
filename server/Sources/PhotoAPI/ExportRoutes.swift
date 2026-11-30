@@ -218,10 +218,10 @@ extension APIRoutes {
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
                     return errorResponse(.badRequest, "That folder doesn't exist.")
                 }
-                // never into the library (it's read-only to the app) or the app's own data
-                let forbidden = [try services.settings.get(.libraryPath), services.paths.dataDir.path].compactMap { $0 }
-                if forbidden.contains(where: { PathOverlap.overlaps($0, url.path) }) {
-                    return errorResponse(.badRequest, "Choose a folder outside the library and the app's data.")
+                // never into a source (read-only to the app; the uploads folder would import the copies
+                // as new photos) or the app's own data
+                if let hit = try SourcePaths.overlap(url.path, services.settings, dataDir: services.paths.dataDir) {
+                    return errorResponse(.badRequest, "Choose a folder outside \(hit.label).")
                 }
                 folder = url
             }

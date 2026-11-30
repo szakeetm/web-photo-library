@@ -591,6 +591,10 @@ public final class BackupService: @unchecked Sendable {
     /// After the restored database is open: points it at this Mac's uploads folder, drops cached
     /// renders of edits (edit versions may be numbered again), and asks for a scan. Nil when there
     /// was no restore.
+    /// How far edit versions (and ten times that for face ids) jump after a restore: more than the
+    /// edits made between the backup and the restore.
+    static let restoreNumberGap = 1_000_000
+
     @discardableResult
     public static func finishRestore(_ p: AppPaths, settings: SettingsStore) throws -> String? {
         let url = pendingURL(p)
@@ -605,6 +609,18 @@ public final class BackupService: @unchecked Sendable {
             }
         }
         try? fm.removeItem(at: p.cacheDir.appendingPathComponent("exports", isDirectory: true))
+        try? fm.removeItem(at: p.cacheDir.appendingPathComponent("faces", isDirectory: true))
+        // Browsers keep edit renders (`?e=<version>`) and face crops (`/faces/<id>`) as immutable: the
+        // restored database must not hand out a number the newer one already used for something else.
+        try settings.db.writer.write { d in
+            let last = try Int.fetchOne(d, sql: "SELECT CAST(json_extract(value, '$') AS INTEGER) FROM setting WHERE key = 'lastEditVersion'") ?? 0
+            let next = max(last, try Int.fetchOne(d, sql: "SELECT MAX(version) FROM edit") ?? 0) + restoreNumberGap
+            try d.execute(sql: "INSERT INTO setting (key, value) VALUES ('lastEditVersion', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                          arguments: [String(next)])
+            let faces = try Int64.fetchOne(d, sql: "SELECT seq FROM sqlite_sequence WHERE name = 'face'") ?? 0
+            try d.execute(sql: "DELETE FROM sqlite_sequence WHERE name = 'face'")
+            try d.execute(sql: "INSERT INTO sqlite_sequence (name, seq) VALUES ('face', ?)", arguments: [faces + Int64(restoreNumberGap) * 10])
+        }
         return pending.location
     }
 

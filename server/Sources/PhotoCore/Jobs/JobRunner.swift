@@ -37,6 +37,7 @@ public final class JobRunner: @unchecked Sendable {
     private var cancelled = Set<Int64>()
     /// Scans queued by the watcher (new files still being written wait for the next scan).
     private var watcherScans = Set<Int64>()
+    /// Held by the running job (and by `whileNoJobRuns`, `pauseForTesting`).
     private let gate = DispatchSemaphore(value: 1)
     /// Called with the ids of purged assets (Purge missing), e.g. to delete their video previews.
     public var onPurge: (([String]) -> Void)?
@@ -88,8 +89,10 @@ public final class JobRunner: @unchecked Sendable {
         if watched { lock.lock(); watcherScans.insert(id); lock.unlock() }
         group.enter()
         queue.async { [self] in
-            gate.wait(); gate.signal()
+            // held for the whole job: `whileNoJobRuns` can then keep jobs from starting
+            gate.wait()
             run(id: id, kind: kind)
+            gate.signal()
             group.leave()
         }
         return id
@@ -123,6 +126,15 @@ public final class JobRunner: @unchecked Sendable {
     }
 
     public func waitUntilIdle() { group.wait() }
+
+    /// Runs `work` while no job runs, and keeps queued jobs from starting until it's done (removing a
+    /// source while its scan re-adds rows, relocating one mid-scan…). Nil when a job is running: the
+    /// caller asks the user to wait.
+    public func whileNoJobRuns<T>(_ work: () throws -> T) rethrows -> T? {
+        guard gate.wait(timeout: .now() + 0.5) == .success else { return nil }
+        defer { gate.signal() }
+        return try work()
+    }
     func pauseForTesting() { gate.wait() }
     func resumeForTesting() { gate.signal() }
 
@@ -622,14 +634,16 @@ public final class JobRunner: @unchecked Sendable {
         let store = derivatives()
         let rows = try db.writer.read { d in
             try Row.fetchAll(d, sql: """
-                SELECT a.id, a.blurhash, MIN(f.root || char(0) || f.relPath) AS loc FROM asset a JOIN file f ON f.assetId = a.id
+                SELECT a.id, a.blurhash, a.editVersion, MIN(f.root || char(0) || f.relPath) AS loc, f.size, f.mtime
+                FROM asset a JOIN file f ON f.assetId = a.id
                 WHERE a.missingSince IS NULL GROUP BY a.id ORDER BY a.takenAt DESC
-                """)
+                """)   // SQLite: the bare f.size, f.mtime come from the row MIN() picked
         }
-        let items: [(id: String, url: URL?, rel: String, hasBH: Bool, remote: Bool)] = rows.map { r in
+        typealias Item = (id: String, url: URL?, rel: String, hasBH: Bool, remote: Bool, edited: Bool, size: Int64, mtime: Double)
+        let items: [Item] = rows.map { r in
             let parts = (r["loc"] as String).split(separator: "\u{0}", maxSplits: 1).map(String.init)
             return (r["id"], bases[parts[0]].map { $0.appendingPathComponent(parts[1]) }, parts[1], (r["blurhash"] as String?) != nil,
-                    RemoteSources.isRemote(parts[0]))
+                    RemoteSources.isRemote(parts[0]), (r["editVersion"] as Int) > 0, r["size"], r["mtime"])
         }
         let catalog = CatalogService(db: db, settings: settings)
         let report = progressReporter(id, phase: "images")
@@ -640,15 +654,24 @@ public final class JobRunner: @unchecked Sendable {
             InteractiveWork.yield()
             let item = items[i]
             do {
+                // Nothing to make: skip without reading the database again (edited photos are checked in
+                // full, their edit's images may have been cleared, e.g. by a restore).
+                let complete = item.hasBH && !item.edited && store.exists(id: item.id, kind: .thumb, format: .heic)
+                    && store.exists(id: item.id, kind: .preview, format: .heic)
+                if complete { return report(counter.increment(), items.count) }
                 if item.remote {
                     // a remote original is only fetched when its images are missing
-                    if item.hasBH && store.exists(id: item.id, kind: .thumb, format: .heic)
-                        && store.exists(id: item.id, kind: .preview, format: .heic) { return report(counter.increment(), items.count) }
                     guard let source = try catalog.originals.original(id: item.id) else { throw ScanError.rootUnreadable(item.rel) }
                     try render(assetId: item.id, source: source, store: store, needsBlurHash: !item.hasBH)
                     return report(counter.increment(), items.count)
                 }
                 guard let source = item.url else { throw ScanError.rootUnreadable(item.rel) }
+                // Images are cached for good under the content hash: never make them from a file that
+                // changed since it was hashed (the next Detect changes hashes it again).
+                let attrs = try FileManager.default.attributesOfItem(atPath: source.path)
+                guard (attrs[.size] as? NSNumber)?.int64Value == item.size,
+                      ((attrs[.modificationDate] as? Date)?.timeIntervalSince1970).map({ abs($0 - item.mtime) < 0.001 }) == true
+                else { return report(counter.increment(), items.count) }
                 try render(assetId: item.id, source: source, store: store, needsBlurHash: !item.hasBH)
             } catch {
                 failures.add(item.rel)

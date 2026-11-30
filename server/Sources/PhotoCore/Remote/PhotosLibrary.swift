@@ -50,9 +50,10 @@ extension SettingKey where T == [PhotosLibraryStats] {
 }
 
 public enum PhotosLibraryError: Error, CustomStringConvertible {
-    case notALibrary(String), unreadable(String)
+    case notALibrary(String), unreadable(String), overlaps(String)
     public var description: String {
         switch self {
+        case .overlaps(let what): "That Photos library can't contain \(what), or be inside it."
         case .notALibrary(let p): "\(p) isn't an Apple Photos library (a .photoslibrary with database/Photos.sqlite and originals)."
         case .unreadable(let why): "The Photos library's database can't be read: \(why)"
         }
@@ -71,12 +72,13 @@ public enum PhotosLibraries {
     }
 
     /// Checks `path` is a Photos library and adds it.
-    public static func add(path: String, _ settings: SettingsStore) throws -> PhotosLibrarySource {
+    public static func add(path: String, _ settings: SettingsStore, dataDir: URL) throws -> PhotosLibrarySource {
         let fm = FileManager.default
         let url = URL(fileURLWithPath: path, isDirectory: true)
         guard url.pathExtension == "photoslibrary",
               fm.fileExists(atPath: url.appendingPathComponent("database/Photos.sqlite").path),
               fm.fileExists(atPath: url.appendingPathComponent("originals").path) else { throw PhotosLibraryError.notALibrary(path) }
+        if let hit = try SourcePaths.overlap(url.path, settings, dataDir: dataDir) { throw PhotosLibraryError.overlaps(hit.label) }
         var list = try all(settings)
         let s = PhotosLibrarySource(id: (list.map(\.id).max() ?? 0) + 1, path: url.standardizedFileURL.path)
         list.append(s)

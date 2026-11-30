@@ -49,12 +49,7 @@ public enum LocalFolders {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { throw LocalFolderError.notAFolder(path) }
         guard (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil else { throw LocalFolderError.unreadable(path) }
-        var others: [(String, String)] = [("the app's data location", dataDir.path)]
-        if let lib = try settings.get(.libraryPath) { others.append(("the library folder", lib)) }
-        if let up = try settings.get(.uploadsPath) { others.append(("the uploads folder", up)) }
-        others += try all(settings).map { ("another library folder", $0.path) }
-        others += try PhotosLibraries.all(settings).map { ("a Photos library", $0.path) }
-        if let hit = others.first(where: { PathOverlap.overlaps($0.1, url.path) }) { throw LocalFolderError.overlaps(hit.0) }
+        if let hit = try SourcePaths.overlap(url.path, settings, dataDir: dataDir) { throw LocalFolderError.overlaps(hit.label) }
         var list = try all(settings)
         let s = LocalFolderSource(id: (list.map(\.id).max() ?? 0) + 1, path: url.path)
         list.append(s)

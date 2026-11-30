@@ -132,6 +132,58 @@ import GRDB
         #expect(a.favorite && a.favoriteUserSet && a.description == "keep")
     }
 
+    /// A photo hidden in the Trash doesn't come back when an app rewrites its file.
+    @Test func contentChangedStaysInTheTrash() throws {
+        let root = threeImages()
+        let (db, s) = try make(root)
+        _ = try scan(s)
+        let path = root.appendingPathComponent("a.jpg")
+        let oldId = try FileHasher.sha256(url: path)
+        _ = try PhotoTrash.trash(ids: [oldId], db: db, uploadsRoot: nil)
+        Fixtures.writeJPEG(to: path, color: (0.5, 0.5, 0.5))
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: path.path)
+        _ = try scan(s)
+        let newId = try FileHasher.sha256(url: path)
+        #expect(try db.writer.read { try Int.fetchOne($0, sql: "SELECT virtual FROM trash WHERE assetId = ?", arguments: [newId]) } == 1)
+    }
+
+    /// Two identical files are one photo; when one of them changes, the other keeps the photo in its albums.
+    @Test func contentChangedKeepsAlbumsOfAnIdenticalCopy() throws {
+        let root = Fixtures.tempDir()
+        Fixtures.writeJPEG(to: root.appendingPathComponent("A/x.jpg"))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("B"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: root.appendingPathComponent("A/x.jpg"), to: root.appendingPathComponent("B/x.jpg"))
+        let (db, s) = try make(root)
+        _ = try scan(s)
+        let oldId = try FileHasher.sha256(url: root.appendingPathComponent("A/x.jpg"))
+        try db.writer.write {
+            try $0.execute(sql: "INSERT INTO album (id, title, createdAt) VALUES (1, 'Trip', ?)", arguments: [Date()])
+            try $0.execute(sql: "INSERT INTO album_asset (albumId, assetId, position) VALUES (1, ?, 0)", arguments: [oldId])
+        }
+        let changed = root.appendingPathComponent("B/x.jpg")
+        Fixtures.writeJPEG(to: changed, color: (0.5, 0.5, 0.5))
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: changed.path)
+        _ = try scan(s)
+        let newId = try FileHasher.sha256(url: changed)
+        let members = try db.writer.read { Set(try String.fetchAll($0, sql: "SELECT assetId FROM album_asset WHERE albumId = 1")) }
+        #expect(members == [oldId, newId])
+    }
+
+    /// Re-reading a photo whose location changed names its place again.
+    @Test func changedLocationIsNamedAgain() throws {
+        let root = Fixtures.tempDir()
+        let path = root.appendingPathComponent("a.jpg")
+        Fixtures.writeJPEG(to: path, gps: (46.0, 7.0))
+        let (db, s) = try make(root)
+        _ = try scan(s)
+        let id = try FileHasher.sha256(url: path)
+        try db.writer.write { try $0.execute(sql: "UPDATE asset SET placeVersion = 99 WHERE id = ?", arguments: [id]) }
+        try Data(#"{"geoData":{"latitude":48.85,"longitude":2.35}}"#.utf8).write(to: root.appendingPathComponent("a.jpg.json"))
+        _ = try s.reindex(progress: { _, _ in }, isCancelled: { false })
+        let a = try #require(try db.writer.read { try Asset.fetchOne($0, key: id) })
+        #expect(a.lat == 48.85 && a.placeVersion == 0)
+    }
+
     @Test func corruptFileSkipped() throws {
         let root = threeImages()
         try Data("garbage".utf8).write(to: root.appendingPathComponent("bad.jpg"))

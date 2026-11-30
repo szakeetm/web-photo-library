@@ -67,7 +67,7 @@ public enum JSONValue: Codable, Sendable, Equatable {
 }
 
 public final class SettingsStore: Sendable {
-    private let db: AppDatabase
+    let db: AppDatabase
 
     public init(db: AppDatabase) { self.db = db }
 

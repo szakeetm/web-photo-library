@@ -77,7 +77,7 @@ Safari tab), with Local mode off; the phone editor shot is older (the Simulator 
   sources is shown once. Each source has a **Refresh** button (Settings) to look for new and changed
   photos in it alone, and an optional **auto-refresh**, off by default: every 5 minutes (say, a Photos
   library synced with iCloud) to every week.
-- **Backup** (Settings): the database and the uploads to any rclone destination, daily by default;
+- **Backup** (Settings): the database and the uploads (with the uploads Trash) to any rclone destination, daily by default;
   Restore checks the backup's format and the sources first. Format and compatibility rules:
   [docs/backup-format.md](docs/backup-format.md).
 - **Duplicates** (Collections): copies of the same photo (re-saved, resized, converted); shots
@@ -103,10 +103,11 @@ Safari tab), with Local mode off; the phone editor shot is older (the Simulator 
 - **Uploads.** Upload from the iPhone photo picker or drag files/folders onto the desktop window.
   Uploads go to a separate uploads folder (`phone-uploads/`, `desktop-uploads/`), are de-duplicated
   by content hash, and keep their albums and favourites if you later move them into the library.
-- **Trash for uploads.** Uploaded photos (only those — the library is never changed) can be
-  deleted: they move to a hidden `.trash` folder inside the uploads folder and wait in Trash (in
-  Collections and under Uploads in the sidebar) for 30 days. Restore puts them back with their
-  albums, favourites and edits; Delete permanently or Empty Trash removes the files from disk.
+- **Trash.** Uploaded photos move to a hidden `.trash` folder inside the uploads folder; photos from
+  any other source are only hidden (their files are never touched) and stay hidden through rescans,
+  even when an app rewrites the file. Both wait in Trash (in Collections and under Uploads in the
+  sidebar) until you empty it: nothing leaves on its own. Restore puts them back with their albums,
+  favourites and edits; Delete permanently or Empty Trash removes uploaded files from disk.
   Uploading a photo that is in the Trash restores it.
 - **Works offline.** The catalog is kept on the device and updated with small deltas; photos you
   look at are cached (size limit, Clear cache and Remove offline downloads in Settings → This

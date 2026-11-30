@@ -142,7 +142,14 @@ public final class LibraryScanner: @unchecked Sendable {
                 }
                 continue
             }
-            switch try indexCandidate(c, old: old, folderId: folderIds[parentRel(c.relPath)]!, dirEntries: &dirEntries) {
+            // One file that can't be recorded is reported; it doesn't stop the scan (or the sources after it).
+            let outcome: IndexOutcome
+            do {
+                outcome = try indexCandidate(c, old: old, folderId: folderIds[parentRel(c.relPath)]!, dirEntries: &dirEntries)
+            } catch let e as DatabaseError {
+                outcome = .skipped("Could not record \(c.relPath): \(e.message ?? e.description)")
+            }
+            switch outcome {
             case .indexed:
                 if old == nil { report.added += 1 } else { report.updated += 1 }
             case .skipped(let why):
@@ -221,7 +228,12 @@ public final class LibraryScanner: @unchecked Sendable {
         let meta = resolve(probe, sidecarRel: sidecarRel, mtime: c.mtime)
         try db.writer.write { d in
             try self.upsertAsset(d, id: id, probe: probe, meta: meta)
-            if var row = old {
+            // The row as it is now, not as the caller last read it: an upload (indexFile) and a scan of
+            // the same root may both be indexing this file.
+            let current = old == nil
+                ? try FileRow.filter(Column("root") == self.rootName && Column("relPath") == c.relPath).fetchOne(d)
+                : try FileRow.fetchOne(d, key: old!.id)
+            if var row = current {
                 let previous = row.assetId
                 row.assetId = id; row.size = c.size; row.mtime = c.mtime; row.sidecarRelPath = sidecarRel; row.folderId = folderId
                 try row.update(d)
@@ -248,13 +260,22 @@ public final class LibraryScanner: @unchecked Sendable {
             acc = acc.isEmpty ? String(part) : acc + "/" + part
             dirs.append(acc)
         }
-        let folderIds = try ensureFolders(dirs)
-        let old = try db.writer.read { try FileRow.filter(Column("root") == rootName && Column("relPath") == relPath).fetchOne($0) }
         var entries: [String: Set<String>] = [:]
-        switch try indexCandidate(c, old: old, folderId: folderIds[parentRel(relPath)]!, dirEntries: &entries) {
-        case .indexed(let id): return id
-        case .skipped(let why): throw ScanError.notAnImage(why)
+        // A scan of this root running meanwhile may prune the folder just made (it was still empty
+        // when the scan listed it): make it again and retry once.
+        for attempt in 0..<2 {
+            let folderIds = try ensureFolders(dirs)
+            let old = try db.writer.read { try FileRow.filter(Column("root") == rootName && Column("relPath") == relPath).fetchOne($0) }
+            do {
+                switch try indexCandidate(c, old: old, folderId: folderIds[parentRel(relPath)]!, dirEntries: &entries) {
+                case .indexed(let id): return id
+                case .skipped(let why): throw ScanError.notAnImage(why)
+                }
+            } catch let e as DatabaseError where e.extendedResultCode == .SQLITE_CONSTRAINT_FOREIGNKEY && attempt == 0 {
+                continue
+            }
         }
+        throw ScanError.notAnImage(relPath)
     }
 
     // MARK: - Re-index
@@ -467,6 +488,8 @@ public final class LibraryScanner: @unchecked Sendable {
         a.fileTakenAt = meta.takenAt; a.fileTzOffset = meta.tzOffset; a.fileDateSource = meta.dateSource
         a.takenAt = meta.takenAt; a.tzOffset = meta.tzOffset; a.dateSource = meta.dateSource
         try MetadataService.applyOverride(d, to: &a)
+        // A new location is named again (PlaceService only looks at photos with an older placeVersion).
+        if a.lat != meta.lat || a.lon != meta.lon { a.placeVersion = 0 }
         a.lat = meta.lat; a.lon = meta.lon; a.locationSource = meta.locationSource
         if !a.favoriteUserSet, let f = meta.favorited { a.favorite = f }
         // A Takeout export lists a photo in several folders, not all of whose sidecars say "archived": any one archives it.
@@ -493,13 +516,21 @@ public final class LibraryScanner: @unchecked Sendable {
         try new.update(d)
         try EditService.relink(d, from: oldId, to: newId, sizeChanged: old.width != new.width || old.height != new.height)
         try MetadataService.relink(d, from: oldId, to: newId)
-        // Albums follow the photo to its new content.
+        // Albums follow the photo to its new content. When another file still has the old content (an
+        // identical copy elsewhere), that photo stays in its albums too.
+        let oldStillShown = try FileRow.filter(Column("assetId") == oldId).fetchCount(d) > 0
         try ChangeLog.recordAlbums(d, containing: [oldId])
         try d.execute(sql: """
             INSERT OR IGNORE INTO album_asset (albumId, assetId, position)
             SELECT albumId, ?, position FROM album_asset WHERE assetId = ?
             """, arguments: [newId, oldId])
-        try d.execute(sql: "DELETE FROM album_asset WHERE assetId = ?", arguments: [oldId])
+        if !oldStillShown { try d.execute(sql: "DELETE FROM album_asset WHERE assetId = ?", arguments: [oldId]) }
+        // A photo hidden in the Trash stays there when its file is rewritten (an app adding XMP, a Photos
+        // edit). Uploads in the Trash aren't scanned: their files are in the hidden .trash folder.
+        try d.execute(sql: """
+            INSERT OR IGNORE INTO trash (assetId, trashedAt, virtual, forever)
+            SELECT ?, trashedAt, virtual, forever FROM trash WHERE assetId = ? AND virtual = 1
+            """, arguments: [newId, oldId])
         try markMissingIfOrphaned(d, assetId: oldId)
     }
 

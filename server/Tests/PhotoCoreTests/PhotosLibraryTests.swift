@@ -76,7 +76,7 @@ import Testing
            places: places, zones: zones)
         let db = try AppDatabase.inMemory()
         let settings = SettingsStore(db: db)
-        let source = try PhotosLibraries.add(path: library.path, settings)
+        let source = try PhotosLibraries.add(path: library.path, settings, dataDir: Fixtures.tempDir())
         return Env(db: db, settings: settings, library: library, source: source)
     }
 
@@ -259,9 +259,20 @@ import Testing
         #expect(try e.db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM album") } == 1)
     }
 
+    /// A library inside another source (or the same one twice) would be indexed twice.
+    @Test func refusesALibraryOverlappingAnotherSource() throws {
+        let e = try env()
+        #expect(throws: PhotosLibraryError.self) { try PhotosLibraries.add(path: e.library.path, e.settings, dataDir: Fixtures.tempDir()) }
+        let outer = e.library.deletingLastPathComponent()
+        try e.settings.set(.uploadsPath, outer.path)
+        let other = try PhotosLibraries.all(e.settings)
+        #expect(other.count == 1)
+        #expect(try SourcePaths.overlap(e.library.path, e.settings, dataDir: Fixtures.tempDir(), except: [other[0].root])?.root == Roots.uploads)
+    }
+
     @Test func refusesWhatIsntALibrary() throws {
         let settings = SettingsStore(db: try AppDatabase.inMemory())
-        #expect(throws: PhotosLibraryError.self) { try PhotosLibraries.add(path: Fixtures.tempDir().path, settings) }
+        #expect(throws: PhotosLibraryError.self) { try PhotosLibraries.add(path: Fixtures.tempDir().path, settings, dataDir: Fixtures.tempDir()) }
         #expect(PhotosLibraryReader.uuid(of: "9/9cd3-aa_3.mov") == "9CD3-AA")
     }
 

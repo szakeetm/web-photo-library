@@ -140,6 +140,11 @@ struct BackupTests {
         let kept = try FileManager.default.contentsOfDirectory(atPath: e.paths.dataDir.path).filter { $0.contains(".pre-restore-") }
         #expect(kept.contains { $0.hasSuffix(".bak") })
         #expect(try BackupService.finishRestore(e.paths, settings: SettingsStore(db: db)) == e.remote)
+        // numbers browsers may have cached (edit versions, face ids) aren't handed out again
+        #expect(try db.writer.read { try Int.fetchOne($0, sql: "SELECT CAST(json_extract(value, '$') AS INTEGER) FROM setting WHERE key = 'lastEditVersion'") }
+                ?? 0 >= BackupService.restoreNumberGap)
+        try db.writer.write { try $0.execute(sql: "INSERT INTO face (assetId, x, y, w, h, quality, embedding) VALUES ('a', 0, 0, 1, 1, 1, x'00')") }
+        #expect(try db.writer.read { try Int64.fetchOne($0, sql: "SELECT MAX(id) FROM face") } ?? 0 > Int64(BackupService.restoreNumberGap))
         #expect(try SettingsStore(db: db).get(.uploadsPath) == e.uploads.path)
         // nothing staged any more
         #expect(try !BackupService.applyStagedRestore(e.paths))

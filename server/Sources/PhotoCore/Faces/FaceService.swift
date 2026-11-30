@@ -143,16 +143,15 @@ public final class FaceService: Sendable {
             // Who each face belongs to before, so only photos whose people change are re-sent to clients.
             var before: [Int64: (asset: String, person: Int64?)] = [:]
             for r in try Row.fetchAll(d, sql: "SELECT id, assetId, personId FROM face") { before[r["id"]] = (r["assetId"], r["personId"]) }
-            // Rebuild automatic unnamed groups from scratch (so they improve as photos are added).
-            let rebuilt = Set(try Int64.fetchAll(d, sql: """
-                SELECT id FROM person WHERE name IS NULL AND hidden = 0
-                  AND NOT EXISTS (SELECT 1 FROM face WHERE personId = person.id AND assignment = 'user')
-                """))
-            try d.execute(sql: """
-                DELETE FROM person WHERE name IS NULL AND hidden = 0
+            // Rebuild automatic unnamed groups from scratch (so they improve as photos are added). Only
+            // those deleted here may give their id to a new group: one the user removed a face from stays.
+            let untouched = """
+                name IS NULL AND hidden = 0
                   AND NOT EXISTS (SELECT 1 FROM face WHERE personId = person.id AND assignment = 'user')
                   AND NOT EXISTS (SELECT 1 FROM face_reject WHERE personId = person.id)
-                """)
+                """
+            let rebuilt = Set(try Int64.fetchAll(d, sql: "SELECT id FROM person WHERE \(untouched)"))
+            try d.execute(sql: "DELETE FROM person WHERE \(untouched)")
             try d.execute(sql: "UPDATE face SET assignment = NULL WHERE personId IS NULL AND assignment = 'auto'")
             // Automatic faces far from their person's centre were wrong matches: they go back to the pool.
             let models = try Self.models(d)

@@ -49,11 +49,13 @@ extension APIRoutes {
 
     /// Points a folder on this Mac that was moved at its new place, keeping its photos; then scans it.
     func relocateLocal(_ root: String, _ path: String) async throws -> Response {
-        if services.jobs.current() != nil { return errorResponse(.conflict, "Wait for running jobs to finish first.") }
         do {
-            try await blocking {
-                try SourceRelocation.relocateLocal(root: root, to: path, db: services.db, services.settings, dataDir: services.paths.dataDir)
+            let done = try await blocking {
+                try services.jobs.whileNoJobRuns {
+                    try SourceRelocation.relocateLocal(root: root, to: path, db: services.db, services.settings, dataDir: services.paths.dataDir)
+                }
             }
+            if done == nil { return Self.jobsBusy }
         } catch let e as LocalFolderError {
             return errorResponse(.badRequest, e.description)
         } catch let e as SourceRelocation.Failure {
@@ -62,6 +64,8 @@ extension APIRoutes {
         _ = services.jobs.enqueue(.detectChanges)
         return try settingsResponse()
     }
+
+    static var jobsBusy: Response { errorResponse(.conflict, "Wait for running jobs to finish first.") }
 
     func registerBackupRoutes(on api: RouterGroup<BasicRequestContext>) {
         let services = self.services
@@ -174,11 +178,14 @@ extension APIRoutes {
                 guard let entry = try await blocking({ try r.stat(path) }), entry.IsDir else {
                     return errorResponse(.badRequest, "\(path) isn't a folder rclone can read.")
                 }
-                try await blocking {
-                    try SourceRelocation.relocateRemote(id: id, to: path, db: services.db, services.settings) { files in
-                        Set(try r.sizes(in: path, files: files).keys)
+                let done = try await blocking {
+                    try services.jobs.whileNoJobRuns {
+                        try SourceRelocation.relocateRemote(id: id, to: path, db: services.db, services.settings) { files in
+                            Set(try r.sizes(in: path, files: files).keys)
+                        }
                     }
                 }
+                if done == nil { return Self.jobsBusy }
             } catch let e as RcloneError {
                 return errorResponse(.badRequest, e.description)
             } catch let e as SourceRelocation.Failure {
@@ -199,7 +206,9 @@ extension APIRoutes {
                 }
                 if !stopped { return errorResponse(.conflict, "The running job didn't stop in time; try again in a moment.") }
             }
-            let purged = try await blocking { try RemoteSources.remove(id: id, db: services.db, services.settings, dataDir: services.paths.dataDir) }
+            guard let purged = try await blocking({
+                try services.jobs.whileNoJobRuns { try RemoteSources.remove(id: id, db: services.db, services.settings, dataDir: services.paths.dataDir) }
+            }) else { return Self.jobsBusy }
             let store = services.derivatives()
             for a in purged { store.remove(id: a); services.videos.remove(id: a) }
             return try settingsResponse()
@@ -224,16 +233,16 @@ extension APIRoutes {
         }
         api.delete("local-folders/:id") { _, ctx in
             guard let id = ctx.parameters.get("id", as: Int.self) else { throw HTTPError(.badRequest) }
-            if services.jobs.current() != nil { return errorResponse(.conflict, "Wait for running jobs to finish first.") }
-            let purged = try await blocking { try LocalFolders.remove(id: id, db: services.db, services.settings) }
+            guard let purged = try await blocking({ try services.jobs.whileNoJobRuns { try LocalFolders.remove(id: id, db: services.db, services.settings) } })
+            else { return Self.jobsBusy }
             let store = services.derivatives()
             for a in purged { store.remove(id: a); services.videos.remove(id: a) }
             return try settingsResponse()
         }
 
         api.delete("library-folder") { _, _ in
-            if services.jobs.current() != nil { return errorResponse(.conflict, "Wait for running jobs to finish first.") }
-            let purged = try await blocking { try LocalFolders.removeLibrary(db: services.db, services.settings) }
+            guard let purged = try await blocking({ try services.jobs.whileNoJobRuns { try LocalFolders.removeLibrary(db: services.db, services.settings) } })
+            else { return Self.jobsBusy }
             let store = services.derivatives()
             for a in purged { store.remove(id: a); services.videos.remove(id: a) }
             return try settingsResponse()
@@ -245,7 +254,7 @@ extension APIRoutes {
             if try PhotosLibraries.all(services.settings).contains(where: { $0.path == URL(fileURLWithPath: body.path).standardizedFileURL.path }) {
                 return errorResponse(.conflict, "That Photos library is already a source.")
             }
-            do { _ = try PhotosLibraries.add(path: body.path, services.settings) } catch let e as PhotosLibraryError {
+            do { _ = try PhotosLibraries.add(path: body.path, services.settings, dataDir: services.paths.dataDir) } catch let e as PhotosLibraryError {
                 return errorResponse(.badRequest, e.description)
             }
             _ = services.jobs.enqueue(.detectChanges)
@@ -253,8 +262,8 @@ extension APIRoutes {
         }
         api.delete("photos-libraries/:id") { _, ctx in
             guard let id = ctx.parameters.get("id", as: Int.self) else { throw HTTPError(.badRequest) }
-            if services.jobs.current() != nil { return errorResponse(.conflict, "Wait for running jobs to finish first.") }
-            let purged = try await blocking { try PhotosLibraries.remove(id: id, db: services.db, services.settings) }
+            guard let purged = try await blocking({ try services.jobs.whileNoJobRuns { try PhotosLibraries.remove(id: id, db: services.db, services.settings) } })
+            else { return Self.jobsBusy }
             let store = services.derivatives()
             for a in purged { store.remove(id: a); services.videos.remove(id: a) }
             return try settingsResponse()

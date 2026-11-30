@@ -116,4 +116,19 @@ import HummingbirdTesting
         #expect(!Rclone.isLocalPath("pcloud:"))
         #expect(!Rclone.isLocalPath("pcloud:Photos/2024"))
     }
+
+    /// A folder export never writes into a source: the uploads folder would import the copies as new photos.
+    @Test func folderExportStaysOutOfSources() async throws {
+        let e = try APITests().env()
+        let uploads = e.root.deletingLastPathComponent().appendingPathComponent("up")
+        try FileManager.default.createDirectory(at: uploads.appendingPathComponent("Exports"), withIntermediateDirectories: true)
+        try e.services.settings.set(.uploadsPath, uploads.path)
+        let body = #"{"options":{"library":true},"target":"folder","folder":"\#(uploads.path)/Exports"}"#
+        try await e.app.test(.router) { client in
+            try await client.execute(uri: "/api/exports", method: .post, body: ByteBuffer(string: body)) { res in
+                #expect(res.status == .badRequest)
+                #expect(String(buffer: res.body).contains("the uploads folder"))
+            }
+        }
+    }
 }
