@@ -2,6 +2,9 @@ import Foundation
 import PhotoAPI
 import PhotoCore
 
+// The log is a file (deploy, the Mac app): without this, print() output sits in a buffer until exit,
+// so the log shows lines late and out of order, and loses them when the process is killed.
+setvbuf(stdout, nil, _IOLBF, 0)
 let env = ProcessInfo.processInfo.environment
 let port = env["PORT"].flatMap(Int.init) ?? 8787
 let webRoot = env["WEB_ROOT"].map { URL(fileURLWithPath: $0) }
