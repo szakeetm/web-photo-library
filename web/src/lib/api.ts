@@ -652,43 +652,64 @@ export interface ConvertAllState {
 	keepDays?: number | null;
 }
 
+/** A sync gives up after this long without receiving anything. */
+const STALL_MS = 60_000;
+
+function assemble(res: Response, chunks: Uint8Array[], received: number) {
+	const body = new Uint8Array(received);
+	let at = 0;
+	for (const c of chunks) {
+		body.set(c, at);
+		at += c.length;
+	}
+	return handle<CatalogSnapshot>(new Response(body, { status: res.status, headers: res.headers }));
+}
+
 export const api = {
 	health: (signal?: AbortSignal) =>
 		call<ServerInfo>('/api/health', { signal }),
 	/** The whole catalog (tens of MB for a big library), reporting download progress. */
 	catalog: async (onProgress?: (p: DownloadProgress) => void) => {
-		let res: Response;
+		// A connection that stops sending (Wi-Fi gone mid-download) would keep every later sync waiting
+		// behind this one: give up once nothing has arrived for a while.
+		const stall = new AbortController();
+		let timer = setTimeout(() => stall.abort(), STALL_MS);
+		const alive = () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => stall.abort(), STALL_MS);
+		};
 		try {
-			res = await send('/api/catalog');
-		} catch (e) {
-			networkListener?.();
-			throw e;
-		}
-		if (!res.ok || !res.body || !onProgress) return handle<CatalogSnapshot>(res);
-		const total = Number(res.headers.get('content-length')) || 0;
-		const reader = res.body.getReader();
-		const chunks: Uint8Array[] = [];
-		let received = 0;
-		onProgress({ received, total });
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			chunks.push(value);
-			received += value.length;
+			let res: Response;
+			try {
+				res = await send('/api/catalog', { signal: stall.signal });
+			} catch (e) {
+				networkListener?.();
+				throw e;
+			}
+			if (!res.ok || !res.body || !onProgress) return await handle<CatalogSnapshot>(res);
+			const total = Number(res.headers.get('content-length')) || 0;
+			const reader = res.body.getReader();
+			const chunks: Uint8Array[] = [];
+			let received = 0;
 			onProgress({ received, total });
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				alive();
+				chunks.push(value);
+				received += value.length;
+				onProgress({ received, total });
+			}
+			return assemble(res, chunks, received);
+		} finally {
+			clearTimeout(timer);
 		}
-		const body = new Uint8Array(received);
-		let at = 0;
-		for (const c of chunks) {
-			body.set(c, at);
-			at += c.length;
-		}
-		return handle<CatalogSnapshot>(new Response(body, { status: res.status, headers: res.headers }));
 	},
 	changes: (since: number, catalogId: string, have?: ListHashes) =>
 		call<CatalogDelta>(
 			`/api/catalog/changes?since=${since}&catalog=${encodeURIComponent(catalogId)}` +
-				(have ? `&have=${have.folders},${have.people},${have.places}` : '')
+				(have ? `&have=${have.folders},${have.people},${have.places}` : ''),
+			{ signal: AbortSignal.timeout(STALL_MS) }
 		),
 	videoStatus: (id: string) => call<{ status: VideoStatus }>(videoStatusUrl(id)).then((r) => r.status),
 	/** Whether a converted copy of the video exists (to download beside the original). */

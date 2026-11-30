@@ -283,8 +283,10 @@ export function summarize(entries: ImageEntry[]): CacheUsage {
 	const u: CacheUsage = { total: 0, thumbs: 0, previews: 0, clips: 0, pinned: 0, count: entries.length, byAlbum: new Map() };
 	for (const e of entries) {
 		u.total += e.bytes;
-		if (e.url.startsWith('/api/thumb/')) u.thumbs += e.bytes;
-		else if (e.url.endsWith('/motion')) u.clips += e.bytes;
+		// the same kinds eviction uses (face crops count as thumbnails)
+		const kind = kindOf(e.url);
+		if (kind === 'thumb') u.thumbs += e.bytes;
+		else if (kind === 'clip') u.clips += e.bytes;
 		else u.previews += e.bytes;
 		if (e.pins.length) u.pinned += e.bytes;
 		for (const p of e.pins) u.byAlbum.set(p, (u.byAlbum.get(p) ?? 0) + e.bytes);

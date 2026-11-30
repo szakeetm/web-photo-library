@@ -241,6 +241,7 @@
 		document.addEventListener('gestureend', onGestureEnd, { passive: false });
 		return () => {
 			window.removeEventListener('scroll', onScroll);
+			cancelAnimationFrame(raf);
 			clearTimeout(settleTimer);
 			window.removeEventListener('resize', measure);
 			window.removeEventListener('wheel', onWheel);

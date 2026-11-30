@@ -96,7 +96,10 @@
 	let progress = $state<FolderProgress | null>(null);
 	let folderLabel = $state('');
 	let poll: ReturnType<typeof setTimeout> | undefined;
-	onDestroy(() => clearTimeout(poll));
+	onDestroy(() => {
+		clearTimeout(poll);
+		controller?.abort();
+	});
 
 	const what = $derived(
 		library

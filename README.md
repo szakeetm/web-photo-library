@@ -113,7 +113,8 @@ Safari tab), with Local mode off; the phone editor shot is older (the Simulator 
   look at are cached (size limit, Clear cache and Remove offline downloads in Settings → This
   device). **Download** an album or a folder (with its subfolders) from its ⋯ menu to keep its
   thumbnails and previews, with progress shown under the title (and a confirmation above 500
-  photos); offline the app opens without a network and is view-only.
+  photos); offline the app opens without a network and is view-only. After a deploy the app offers
+  **Update now** (or Later, for an hour); only a server whose API changed makes updating required.
 - **Big libraries.** Built for ~100k photos: the first install shows a "Downloading library"
   progress card, then updates carry only what changed (changed albums; folders, people and places
   only when they differ). Views share one index built per sync, the grid draws only what is on

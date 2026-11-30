@@ -4,7 +4,7 @@
 	// pinch / double-tap / ctrl+wheel zoom, info panel, download original. Videos play over their
 	// poster (VideoPlayer) and are never zoomed or edited. Live Photos play their motion while the photo
 	// is pressed and held (LiveOverlay).
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { gestureDebug } from '#lib/gestureDebug.svelte.ts';
 	import GestureDebug from './GestureDebug.svelte';
 	import { folderHref, LOCAL_FOLDERS } from '#lib/sources.ts';
@@ -164,27 +164,39 @@
 		!!detail && (displayable.includes(detail.asset.mime) || (detail.asset.mime === 'public.heic' && app.fmt === 'heic'))
 	);
 
+	// Another photo: start over. Only `id` counts here: the catalog changes all the time (a favourite,
+	// a sync from another device) and must not drop the full-resolution original or blank the info panel.
 	$effect(() => {
-		const current = id;
+		void id;
+		void ev; // a saved edit: the original (unedited) must not stay swapped in
 		detail = null;
 		fullRes = false;
+		untrack(() => {
+			// prefetch neighbours
+			for (const n of [ids[index - 1], ids[index + 1]]) {
+				const a = n && app.lookup(n);
+				if (a) new Image().src = previewUrl(a.id, a.ev, app.fmt);
+			}
+		});
+	});
+	/** The open photo's catalog entry by value: changes only when this photo changes. */
+	const assetSig = $derived(asset ? JSON.stringify(asset) : '');
+	// The details, again whenever the photo itself changed (an adjusted date, its place named…).
+	$effect(() => {
+		const current = id;
+		void assetSig;
 		api.asset(current)
 			.then((d) => {
 				if (current === id) detail = d;
 			})
 			.catch(() => {});
-		// prefetch neighbours
-		for (const n of [ids[index - 1], ids[index + 1]]) {
-			const a = n && app.lookup(n);
-			if (a) new Image().src = previewUrl(a.id, a.ev, app.fmt);
-		}
 	});
 
+	const ev = $derived(asset?.ev ?? 0);
 	/** When the open photo's current edit was saved (shown in the info panel). */
 	let editedAt = $state<string | null>(null);
 	$effect(() => {
 		const current = id;
-		const ev = asset?.ev ?? 0;
 		editedAt = null;
 		if (!infoOpen || ev === 0) return;
 		api.edits(current)
@@ -533,7 +545,10 @@
 			vh = window.innerHeight;
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (editing || exporting) return;
+			// A sheet or editor on top has the keyboard (the date sheet's time-zone list, the trim bar…).
+			if (editing || exporting || adjustingDate || trimming) return;
+			if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+			if (e.target instanceof HTMLElement && e.target.isContentEditable) return;
 			// The video scrubber has keyboard focus: its arrow keys seek.
 			if (e.target instanceof HTMLInputElement && e.key !== 'Escape') return;
 			if (e.key === 'ArrowRight') go(1);

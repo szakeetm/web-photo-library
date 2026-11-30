@@ -202,7 +202,7 @@ class AppState {
 						for (const id of delta.deleted) if (had.has(id)) n.removed++;
 						if (n.added || n.removed || n.changed) this.synced = n;
 					}
-					if (delta.assets.length || delta.deleted.length) this.assets = sortByLocalTime(mergeAssets(this.assets, delta));
+					if (delta.assets.length || delta.deleted.length) this.assets = withPending(sortByLocalTime(mergeAssets(this.assets, delta)));
 					if (delta.folders) this.folders = delta.folders;
 					const albums = mergeAlbums(this.albums, delta);
 					this.albums = albums;
@@ -223,7 +223,8 @@ class AppState {
 					this.updateRequired = true;
 					return;
 				}
-				this.assets = sortByLocalTime(snap.assets);
+				// downloaded over many seconds: changes made meanwhile and not yet saved stay shown
+				this.assets = withPending(sortByLocalTime(snap.assets));
 				this.folders = snap.folders;
 				this.albums = snap.albums;
 				this.people = snap.people;
@@ -254,12 +255,38 @@ function patchAssets(ids: string[], patch: Partial<CatalogAsset>) {
 	app.assets = app.assets.map((a) => (set.has(a.id) ? { ...a, ...patch } : a));
 }
 
+/** Changes shown before the server has them (a patch, or null: deleted), so a catalog that arrives
+ *  meanwhile (a full download takes seconds) doesn't undo them on screen. The newest change per photo wins. */
+const pending = new Map<string, { patch: Partial<CatalogAsset> | null; token: symbol }>();
+
+function withPending(list: CatalogAsset[]): CatalogAsset[] {
+	if (!pending.size) return list;
+	const out: CatalogAsset[] = [];
+	for (const a of list) {
+		const p = pending.get(a.id);
+		if (!p) out.push(a);
+		else if (p.patch) out.push({ ...a, ...p.patch });
+	}
+	return out;
+}
+
+/** Shows `patch` (null: hides) on `ids` while `op` runs. */
+async function whilePending<T>(ids: string[], patch: Partial<CatalogAsset> | null, op: () => Promise<T>): Promise<T> {
+	const token = Symbol();
+	for (const id of ids) pending.set(id, { patch, token });
+	try {
+		return await op();
+	} finally {
+		for (const id of ids) if (pending.get(id)?.token === token) pending.delete(id);
+	}
+}
+
 /** Favourite / unfavourite: shown at once, saved in turn. */
 export async function setFavorite(ids: string[], favorite: boolean) {
 	const was = new Map(ids.map((i) => [i, app.byId.get(i)?.fav ?? false]));
 	patchAssets(ids, { fav: favorite });
 	try {
-		await queued(ids, () => api.setFavorite(ids, favorite));
+		await whilePending(ids, { fav: favorite }, () => queued(ids, () => api.setFavorite(ids, favorite)));
 	} catch (e) {
 		// only these photos go back (other changes made meanwhile stay)
 		for (const [i, f] of was) if (app.byId.get(i)?.fav === favorite) patchAssets([i], { fav: f });
@@ -279,7 +306,7 @@ export async function setStill(ids: string[], still: boolean) {
 	const flags = (s: boolean) => ({ live: s ? undefined : true, st: s ? true : undefined });
 	patchAssets(chosen, flags(still));
 	try {
-		await queued(chosen, () => api.setStill(chosen, still));
+		await whilePending(chosen, flags(still), () => queued(chosen, () => api.setStill(chosen, still)));
 	} catch (e) {
 		for (const i of chosen) if (!!app.byId.get(i)?.st === still) patchAssets([i], flags(!still));
 		throw e;
@@ -292,7 +319,7 @@ export async function setArchived(ids: string[], archived: boolean) {
 	const was = new Map(ids.map((i) => [i, app.byId.get(i)?.arc ?? false]));
 	patchAssets(ids, { arc: archived || undefined });
 	try {
-		await queued(ids, () => api.setArchived(ids, archived));
+		await whilePending(ids, { arc: archived || undefined }, () => queued(ids, () => api.setArchived(ids, archived)));
 	} catch (e) {
 		for (const [i, f] of was) if ((app.byId.get(i)?.arc ?? false) === archived) patchAssets([i], { arc: f || undefined });
 		throw e;
@@ -394,11 +421,11 @@ export async function deletePhotos(ids: string[]) {
 	const removed = app.assets.filter((a) => set.has(a.id));
 	app.assets = app.assets.filter((a) => !set.has(a.id));
 	try {
-		// the queued change's own app.reload() (a rotation's) may bring them back meanwhile: hide again
-		await queued(ids, () => {
+		// a sync meanwhile (a rotation's own app.reload()) mustn't bring them back
+		await whilePending(ids, null, () => queued(ids, () => {
 			app.assets = app.assets.filter((a) => !set.has(a.id));
 			return api.deletePhotos(ids);
-		});
+		}));
 	} catch (e) {
 		// only these photos come back (other changes made meanwhile stay)
 		const have = new Set(app.assets.map((a) => a.id));

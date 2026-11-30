@@ -88,13 +88,22 @@
 			ro.disconnect();
 			window.removeEventListener('keydown', onKey);
 			window.removeEventListener('keyup', onKeyUp);
+			disposed = true;
+			clearTimeout(histTimer);
 			renderer?.destroy();
+			renderer = null;
 		};
 	});
 
+	/** The editor closed: work still finishing must not touch (or leave behind) the GPU device. */
+	let disposed = false;
+
 	async function load() {
 		try {
-			renderer = await EditRenderer.create();
+			const created = await EditRenderer.create();
+			// closed while WebGPU was starting: nobody would destroy this device
+			if (disposed) return void created?.destroy();
+			renderer = created;
 			if (!renderer) {
 				throw new Error(
 					"Editing needs WebGPU, which this browser doesn't offer (or has turned off). Use a current Chrome, Edge or Safari, or Firefox on Windows or a Mac."
@@ -108,6 +117,7 @@
 				}),
 				fetchGainMap(asset.id)
 			]);
+			if (disposed || !renderer) return;
 			history = h;
 			const bitmap = await createImageBitmap(blob);
 			srcW = bitmap.width;
@@ -189,7 +199,7 @@
 	});
 
 	async function updateHistogram() {
-		if (!renderer || histBusy) return;
+		if (!renderer || histBusy || disposed) return;
 		histBusy = true;
 		try {
 			const r = $state.snapshot(recipe) as Recipe;

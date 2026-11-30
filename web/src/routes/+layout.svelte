@@ -137,6 +137,14 @@
 	const sidebarAlbums = $derived(app.albums.slice().sort((a, b) => a.title.localeCompare(b.title)));
 
 	let updating = $state(false);
+	/** "Later" on an update that can wait: not asked again for an hour. */
+	let updateLater = $state(false);
+	let laterTimer: ReturnType<typeof setTimeout> | undefined;
+	function later() {
+		updateLater = true;
+		clearTimeout(laterTimer);
+		laterTimer = setTimeout(() => (updateLater = false), 60 * 60_000);
+	}
 	/** The keyboard shortcuts list is open (sidebar info button, or ?). */
 	let shortcuts = $state(false);
 	function onShortcutKey(e: KeyboardEvent) {
@@ -201,13 +209,22 @@
 </script>
 
 
-{#if app.updateRequired || updated.current || app.newWebVersion}
+{#if app.updateRequired || ((updated.current || app.newWebVersion) && !updateLater)}
+	<!-- A server that changed its API can't serve this app any more: then updating is the only way on.
+	     A new build of the app alone can wait (an edit in progress, say): Later asks again in an hour. -->
 	<div class="update" role="alertdialog" aria-modal="true" aria-labelledby="update-title">
 		<div class="update-card">
-			<h2 id="update-title">Update required</h2>
-			<p class="muted">A new version of Photos is installed on the server. Update to continue.</p>
-			<button class="btn primary" disabled={updating} onclick={() => { updating = true; applyUpdate(); }}
-				>{updating ? 'Updating…' : 'Update now'}</button>
+			<h2 id="update-title">{app.updateRequired ? 'Update required' : 'Update available'}</h2>
+			<p class="muted">
+				A new version of Photos is installed on the server.{app.updateRequired ? ' Update to continue.' : ''}
+			</p>
+			<div class="update-actions">
+				{#if !app.updateRequired}
+					<button class="btn" disabled={updating} onclick={later}>Later</button>
+				{/if}
+				<button class="btn primary" disabled={updating} onclick={() => { updating = true; applyUpdate(); }}
+					>{updating ? 'Updating…' : 'Update now'}</button>
+			</div>
 		</div>
 	</div>
 {/if}
@@ -535,6 +552,11 @@
 	.update-card h2 {
 		margin: 0 0 8px;
 		font-size: 18px;
+	}
+	.update-actions {
+		display: flex;
+		gap: 8px;
+		justify-content: center;
 	}
 	.banner {
 		background: #ff9f0a;

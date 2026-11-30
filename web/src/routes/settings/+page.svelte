@@ -432,9 +432,18 @@
 		loadVideos();
 		loadBackup();
 		loadSettings().catch((e) => net.online && (message = { text: String(e.message ?? e), error: true }));
-		poll();
-		const t = setInterval(poll, 1000);
-		return () => clearInterval(t);
+		// one request at a time: on a slow link the next waits for the last instead of piling up
+		let stopped = false;
+		let t: ReturnType<typeof setTimeout> | undefined;
+		const loop = async () => {
+			await poll();
+			if (!stopped) t = setTimeout(loop, 1000);
+		};
+		loop();
+		return () => {
+			stopped = true;
+			clearTimeout(t);
+		};
 	});
 
 	async function setUploads(path: string) {

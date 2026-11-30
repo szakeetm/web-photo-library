@@ -5,6 +5,7 @@
 	// where any download traps the app: there they are read into memory for the share sheet too.
 	import { api, CLIENT_API_VERSION, exportUrl, originalUrl, videoDownloadUrl, type CatalogAsset, type ConvertedInfo } from '#lib/api.ts';
 	import { iosStandalone, isIOS, saveBlob } from '#lib/download.ts';
+	import { onDestroy } from 'svelte';
 
 	let { asset, onClose }: { asset: CatalogAsset; onClose: () => void } = $props();
 
@@ -18,6 +19,8 @@
 	let file = $state<File | null>(null);
 	let error = $state('');
 	let controller: AbortController | null = null;
+	// Closed some other way (Back, the viewer going away): a download still running must not turn up later.
+	onDestroy(() => controller?.abort());
 	/** iPhone/iPad: the share sheet (Save Image, Save to Files); everything else downloads. */
 	const touch = isIOS;
 	const isVideo = $derived(asset.dur != null);

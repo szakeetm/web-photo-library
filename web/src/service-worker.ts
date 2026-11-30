@@ -81,7 +81,7 @@ function scheduleTrim() {
 	}, 5000);
 }
 
-async function image(request: Request): Promise<Response> {
+async function image(request: Request, event: FetchEvent): Promise<Response> {
 	const key = imageKey(request.url);
 	const hit = await cachedImage(key).catch(() => null);
 	if (hit) {
@@ -91,10 +91,16 @@ async function image(request: Request): Promise<Response> {
 	try {
 		const res = await fetch(request);
 		if (res.ok) {
-			const body = await res.clone().blob();
-			const blob = body.type ? body : new Blob([body], { type: res.headers.get('content-type') ?? '' });
-			// stored after answering: the image shows without waiting for the database
-			storeImage(key, blob).then(scheduleTrim, () => {});
+			// Answered at once (the page gets bytes as they arrive); the copy is stored once it's all
+			// here, and waitUntil keeps the worker alive for that (iOS stops idle workers quickly).
+			const type = res.headers.get('content-type') ?? '';
+			event.waitUntil(
+				res
+					.clone()
+					.blob()
+					.then((body) => storeImage(key, body.type ? body : new Blob([body], { type })))
+					.then(scheduleTrim, () => {})
+			);
 		}
 		return res;
 	} catch {
@@ -147,11 +153,13 @@ sw.addEventListener('fetch', (event) => {
 	if (url.origin !== sw.location.origin) return;
 
 	if (request.mode === 'navigate') {
+		// An API URL opened as a page (an export link in a new tab) is that file, not the app.
+		if (url.pathname.startsWith('/api/')) return;
 		event.respondWith(navigate(request));
 	} else if (isCacheableImage(url.pathname)) {
 		// Downloads made by the page manage the cache themselves.
 		if (request.headers.has('X-Client-Cache') || localMode) return;
-		event.respondWith(image(request));
+		event.respondWith(image(request, event));
 	} else if (shellSet.has(url.pathname) && url.pathname !== '/') {
 		// From the shell's own cache: caches.match() would search the older caches first (tens of
 		// thousands of thumbnails), which on a cold launch on iOS kept the app black for seconds.

@@ -127,17 +127,23 @@ class Pins {
 	}
 
 	async remove(albumId: number) {
-		const next = { ...this.records };
-		delete next[albumId];
-		this.records = next;
-		await (await db()).delete('pins', albumId);
-		await releasePins(albumId);
+		await this.forget(albumId);
 		// Downloads already in flight may pin a few more images: release again once they stop.
 		if (this.running) {
 			await this.running;
 			await releasePins(albumId);
 		}
 		await evictToLimit(await getLimit());
+	}
+
+	/** Drops a download and releases its images. Never waits for `running`: reconcileOnce calls it
+	 *  from inside that run (its own workers have stopped by then). */
+	private async forget(albumId: number) {
+		const next = { ...this.records };
+		delete next[albumId];
+		this.records = next;
+		await (await db()).delete('pins', albumId);
+		await releasePins(albumId);
 	}
 
 	private async save(p: PinRecord) {
@@ -161,8 +167,11 @@ class Pins {
 				/* storage full or similar; retried after the next sync */
 			}
 		})();
-		await this.running;
-		this.running = null;
+		try {
+			await this.running;
+		} finally {
+			this.running = null;
+		}
 		await evictToLimit(await getLimit()).catch(() => {});
 	}
 
@@ -172,14 +181,16 @@ class Pins {
 			const target = this.resolve(rec);
 			if (!target) {
 				// The album or folder is gone on the server.
-				await this.remove(rec.albumId);
+				await this.forget(rec.albumId);
 				continue;
 			}
 			if (target.pinId !== rec.albumId) {
-				// The folder was re-created by a scan (new id, same path): move the download over.
-				await this.remove(rec.albumId);
-				rec = { ...rec, albumId: target.pinId };
-				await this.save(rec);
+				// The folder was re-created by a scan (new id, same path): move the download over. Saved
+				// first, so the download never disappears; its images are pinned again under the new id below.
+				const moved = { ...rec, albumId: target.pinId };
+				await this.save(moved);
+				await this.forget(rec.albumId);
+				rec = moved;
 			}
 			const album = { id: target.pinId, title: target.title };
 			const urls = target.urls;

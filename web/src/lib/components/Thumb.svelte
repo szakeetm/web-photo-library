@@ -110,6 +110,8 @@
 
 	// Long-press (touch) starts selection; a long press must not also "click".
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	// scrolled away (virtualized) mid-press: the press must not select later
+	$effect(() => () => clearTimeout(timer));
 	let longPressed = false;
 	let start = { x: 0, y: 0 };
 	function down(e: PointerEvent) {

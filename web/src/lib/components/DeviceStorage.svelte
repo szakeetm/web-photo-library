@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Settings → This device: what the image cache holds, its size limit, downloaded albums and folders.
 	import { onMount } from 'svelte';
-	import { clearImages, deleteImages, evictToLimit, getLimit, pinnedKeys, setLimit, usage, type CacheUsage } from '#lib/imageCache.ts';
+	import { cacheTotals, clearImages, deleteImages, evictToLimit, getLimit, pinnedKeys, setLimit, usage, type CacheUsage } from '#lib/imageCache.ts';
 	import { pins, pinStatus } from '#lib/pins.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import type { PinRecord } from '#lib/db.ts';
@@ -19,8 +19,15 @@
 		n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2)} GB`;
 	const fmtLimit = (n: number) => (n < 1024 ** 3 ? `${Math.round(n / 1024 ** 2)} MB` : `${n / 1024 ** 3} GB`);
 
-	async function refresh() {
+	/** The running totals the last full read was made at: reading every entry (tens of thousands) is
+	 *  only worth it when something changed. */
+	let seen = '';
+	async function refresh(force = true) {
 		try {
+			// (downloads too: removing one releases its images without changing the totals)
+			const totals = JSON.stringify(await cacheTotals()) + Object.keys(pins.records).join();
+			if (!force && totals === seen && u) return;
+			seen = totals;
 			[u, limit] = await Promise.all([usage(), getLimit()]);
 			const est = await navigator.storage?.estimate?.();
 			quota = est?.quota ?? null;
@@ -38,7 +45,7 @@
 
 	onMount(() => {
 		refresh();
-		const t = setInterval(refresh, 3000);
+		const t = setInterval(() => refresh(false), 3000);
 		return () => clearInterval(t);
 	});
 
@@ -124,7 +131,7 @@
 				<span class="muted small">
 					{#if p.state === 'downloading'}{pinStatus(p, net.online)}{:else}{fmt(u?.byAlbum.get(p.albumId) ?? p.bytes)}{/if}
 				</span>
-				<button class="btn" onclick={() => pins.remove(p.albumId).then(refresh)}>Remove</button>
+				<button class="btn" onclick={() => pins.remove(p.albumId).then(() => refresh())}>Remove</button>
 			</li>
 		{/each}
 	</ul>
