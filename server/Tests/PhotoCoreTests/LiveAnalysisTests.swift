@@ -58,6 +58,24 @@ import GRDB
         #expect(try lc(a) == nil)
     }
 
+    /// A real clip: three frames read (AVFoundation's async API), and the same findings every time,
+    /// labels with equal confidence included.
+    @Test(.enabled(if: FFmpeg.locate() != nil, "needs ffmpeg to make a clip"))
+    func aClipGivesTheSameFindingsEveryTime() throws {
+        let clip = Fixtures.tempDir().appendingPathComponent("clip.mov")
+        let p = Process()
+        p.executableURL = FFmpeg.locate()
+        p.arguments = ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x480:duration=2:rate=30",
+                       "-c:v", "libx264", "-pix_fmt", "yuv420p", clip.path]
+        try p.run()
+        p.waitUntilExit()
+        try #require(p.terminationStatus == 0)
+        let frames = try LiveAnalysis.frames(clip: clip)
+        #expect(frames.count == 3 && frames.allSatisfy { $0.width == 640 && $0.height == 480 })
+        let first = try LiveAnalysis.analyze(clip: clip)
+        for _ in 0..<3 { #expect(try LiveAnalysis.analyze(clip: clip) == first) }
+    }
+
     @Test func unreadableClipThrows() throws {
         let f = Fixtures.tempDir().appendingPathComponent("x.mov")
         try Data("not a movie".utf8).write(to: f)

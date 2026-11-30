@@ -85,17 +85,8 @@ public enum VideoProbe {
     // MARK: AVFoundation
 
     private static func probeAVFoundation(url: URL) -> VideoProbeResult? {
-        let box = ResultBox()
-        let sem = DispatchSemaphore(value: 0)
-        Task.detached {
-            box.value = try? await loadAV(url: url)
-            sem.signal()
-        }
-        sem.wait()
-        return box.value
+        (try? AsyncBridge.wait { try await loadAV(url: url) }) ?? nil
     }
-
-    private final class ResultBox: @unchecked Sendable { var value: VideoProbeResult? }
 
     private static func loadAV(url: URL) async throws -> VideoProbeResult? {
         let asset = AVURLAsset(url: url)

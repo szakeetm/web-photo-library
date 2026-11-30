@@ -12,17 +12,8 @@ public enum VideoPoster {
         throw DerivativeError.unreadableSource(source.path)
     }
 
-    private final class Box: @unchecked Sendable { var value: CGImage? }
-
     private static func avFrame(source: URL) -> CGImage? {
-        let box = Box()
-        let sem = DispatchSemaphore(value: 0)
-        Task.detached {
-            box.value = try? await loadFrame(source: source)
-            sem.signal()
-        }
-        sem.wait()
-        return box.value
+        (try? AsyncBridge.wait { try await loadFrame(source: source) }) ?? nil
     }
 
     private static func loadFrame(source: URL) async throws -> CGImage? {

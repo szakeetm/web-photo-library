@@ -37,19 +37,38 @@ public enum LiveAnalysis {
         public var labels = ""
     }
 
+    /// The clip positions looked at (start, middle, end).
+    static let framePositions = [0.15, 0.5, 0.85]
+
     /// Vision on three frames of the clip. One clip at a time: Vision schedules its work on the
     /// Neural Engine itself, and calling it from several threads at once can deadlock inside it.
     public static func analyze(clip: URL) throws -> Findings {
+        try findings(frames: frames(clip: clip))
+    }
+
+    /// The three frames (fitted into 640 px), read with AVFoundation's async API (AsyncBridge).
+    static func frames(clip: URL) throws -> [CGImage] {
+        try AsyncBridge.wait { try await loadFrames(clip: clip) }
+    }
+
+    static func loadFrames(clip: URL) async throws -> [CGImage] {
         let asset = AVURLAsset(url: clip)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0 else { throw LiveAnalysisError.unreadable }
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 640, height: 640)
-        let duration = asset.duration.seconds
-        guard duration.isFinite, duration > 0 else { throw LiveAnalysisError.unreadable }
+        var out: [CGImage] = []
+        for at in framePositions {
+            out.append(try await gen.image(at: CMTime(seconds: duration * at, preferredTimescale: 600)).image)
+        }
+        return out
+    }
+
+    static func findings(frames: [CGImage]) throws -> Findings {
         var f = Findings()
         var best: [String: Float] = [:]
-        for at in [0.15, 0.5, 0.85] {
-            let image = try gen.copyCGImage(at: CMTime(seconds: duration * at, preferredTimescale: 600), actualTime: nil)
+        for image in frames {
             let classify = VNClassifyImageRequest()
             let hands = VNDetectHumanHandPoseRequest()
             hands.maximumHandCount = 4
@@ -66,10 +85,12 @@ public enum LiveAnalysis {
         f.people = Double(peopleLabels.compactMap { best[$0] }.max() ?? 0)
         f.animal = max(f.animal, Double(best["animal"] ?? 0))
         f.scene = Double(sceneLabels.compactMap { best[$0] }.max() ?? 0)
-        f.labels = best.sorted { $0.value > $1.value }.prefix(8)
+        // equal confidences by name: the same clip always gives the same list
+        f.labels = best.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(8)
             .map { "\($0.key):\(String(format: "%.2f", $0.value))" }.joined(separator: " ")
         return f
     }
+
 
     /// People & animals ("p"), Scenes ("s") or Objects ("o", the static candidates). A face in the
     /// still (found by face recognition) counts too.
