@@ -62,7 +62,7 @@ extension APIRoutes {
             return errorResponse(.badRequest, e.description)
         }
         _ = services.jobs.enqueue(.detectChanges)
-        return try settingsResponse()
+        return try await settingsResponse()
     }
 
     static var jobsBusy: Response { errorResponse(.conflict, "Wait for running jobs to finish first.") }
@@ -163,7 +163,7 @@ extension APIRoutes {
             guard let entry, entry.IsDir else { return errorResponse(.badRequest, "\(path) isn't a folder rclone can read.") }
             _ = try RemoteSources.add(path: path, services.settings)
             _ = services.jobs.enqueue(.detectChanges)
-            return try settingsResponse()
+            return try await settingsResponse()
         }
         // An rclone folder that was moved: point it at its new place, keeping its photos.
         api.put("sources/:id") { req, ctx in
@@ -192,7 +192,7 @@ extension APIRoutes {
                 return errorResponse(.badRequest, e.description)
             }
             _ = services.jobs.enqueue(.detectChanges)
-            return try settingsResponse()
+            return try await settingsResponse()
         }
         api.delete("sources/:id") { _, ctx in
             guard let id = ctx.parameters.get("id", as: Int.self) else { throw HTTPError(.badRequest) }
@@ -211,7 +211,7 @@ extension APIRoutes {
             }) else { return Self.jobsBusy }
             let store = services.derivatives()
             for a in purged { store.remove(id: a); services.videos.remove(id: a) }
-            return try settingsResponse()
+            return try await settingsResponse()
         }
 
         // More library folders on this Mac: added (then scanned), removed.
@@ -221,7 +221,7 @@ extension APIRoutes {
                 return errorResponse(.badRequest, e.description)
             }
             _ = services.jobs.enqueue(.detectChanges)
-            return try settingsResponse()
+            return try await settingsResponse()
         }
         // A folder that was moved: point it at its new place, keeping its photos.
         api.put("local-folders/:id") { req, ctx in
@@ -237,7 +237,7 @@ extension APIRoutes {
             else { return Self.jobsBusy }
             let store = services.derivatives()
             for a in purged { store.remove(id: a); services.videos.remove(id: a) }
-            return try settingsResponse()
+            return try await settingsResponse()
         }
 
         api.delete("library-folder") { _, _ in
@@ -245,7 +245,7 @@ extension APIRoutes {
             else { return Self.jobsBusy }
             let store = services.derivatives()
             for a in purged { store.remove(id: a); services.videos.remove(id: a) }
-            return try settingsResponse()
+            return try await settingsResponse()
         }
 
         // Apple Photos libraries on this Mac: added (then scanned), removed.
@@ -258,7 +258,7 @@ extension APIRoutes {
                 return errorResponse(.badRequest, e.description)
             }
             _ = services.jobs.enqueue(.detectChanges)
-            return try settingsResponse()
+            return try await settingsResponse()
         }
         api.delete("photos-libraries/:id") { _, ctx in
             guard let id = ctx.parameters.get("id", as: Int.self) else { throw HTTPError(.badRequest) }
@@ -266,7 +266,7 @@ extension APIRoutes {
             else { return Self.jobsBusy }
             let store = services.derivatives()
             for a in purged { store.remove(id: a); services.videos.remove(id: a) }
-            return try settingsResponse()
+            return try await settingsResponse()
         }
 
         // What a backup holds and whether it can be restored here.

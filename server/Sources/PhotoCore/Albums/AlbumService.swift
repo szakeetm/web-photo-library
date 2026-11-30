@@ -338,13 +338,38 @@ public final class AlbumService: Sendable {
 
     static let searchSeqKey = SettingKey<Int64>("searchIndexSeq", default: -1)
 
+    /// Above this many changed photos, rebuilding the whole index is as quick.
+    static let searchIncrementalLimit = 5_000
+
+    /// Brings the search index up to the change log. Scans, thumbnails and analysis change photos one
+    /// by one: only those are indexed again. Changes that reach many photos at once (an album renamed
+    /// or deleted, a person renamed, text found by the analysis) rebuild it all. Runs in one write
+    /// transaction, so two searches never rebuild at the same time.
     func refreshSearchIndexIfStale() throws {
-        let seq = try db.writer.read { try Int64.fetchOne($0, sql: "SELECT MAX(seq) FROM change_log") ?? 0 }
-        guard seq != (try settings.get(Self.searchSeqKey)) else { return }
         try db.writer.write { d in
-            try d.execute(sql: "DELETE FROM search_index")
-            try d.execute(sql: """
-                INSERT INTO search_index (assetId, text)
+            let seq = try Int64.fetchOne(d, sql: "SELECT MAX(seq) FROM change_log") ?? 0
+            let last = try Int64.fetchOne(d, sql: "SELECT CAST(json_extract(value, '$') AS INTEGER) FROM setting WHERE key = ?",
+                                          arguments: [Self.searchSeqKey.name]) ?? Self.searchSeqKey.defaultValue
+            guard seq != last else { return }
+            var ids: Set<String>? = []
+            if last >= 0 && seq > last {
+                for r in try Row.fetchAll(d, sql: "SELECT DISTINCT entity, entityId FROM change_log WHERE seq > ?", arguments: [last]) {
+                    let entity: String = r["entity"], entityId: String = r["entityId"]
+                    switch entity {
+                    case "asset": ids?.insert(entityId)
+                    // a photo's files, folders and place change with an asset change of their own; the list
+                    // of people (`*`) changes as faces are found, each photo's own change follows
+                    case "folder", "place", "duplicates": break
+                    case "person" where entityId == "*": break
+                    default: ids = nil   // albums, a person by id, text found ("objects"): everything
+                    }
+                    if let i = ids, i.count > Self.searchIncrementalLimit { ids = nil }
+                    if ids == nil { break }
+                }
+            } else {
+                ids = nil   // first time, or the change log started over (a restore)
+            }
+            let text = """
                 SELECT a.id,
                        COALESCE(a.description, '') || ' ' ||
                        COALESCE((SELECT group_concat(COALESCE(f.name || ' ', '') || f.relPath, ' ') FROM file f WHERE f.assetId = a.id), '') || ' ' ||
@@ -355,8 +380,18 @@ public final class AlbumService: Sendable {
                                   WHERE fc.assetId = a.id AND pe.hidden = 0 AND pe.name IS NOT NULL), '') || ' ' ||
                        COALESCE((SELECT t.text FROM asset_text t WHERE t.assetId = a.id), '')
                 FROM asset a WHERE a.missingSince IS NULL
-                """)
+                """
+            if let ids {
+                let json = String(decoding: try JSONEncoder().encode(Array(ids)), as: UTF8.self)
+                try d.execute(sql: "DELETE FROM search_index WHERE assetId IN (SELECT value FROM json_each(?))", arguments: [json])
+                try d.execute(sql: "INSERT INTO search_index (assetId, text) " + text + " AND a.id IN (SELECT value FROM json_each(?))",
+                              arguments: [json])
+            } else {
+                try d.execute(sql: "DELETE FROM search_index")
+                try d.execute(sql: "INSERT INTO search_index (assetId, text) " + text)
+            }
+            try d.execute(sql: "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                          arguments: [Self.searchSeqKey.name, String(seq)])
         }
-        try settings.set(Self.searchSeqKey, seq)
     }
 }

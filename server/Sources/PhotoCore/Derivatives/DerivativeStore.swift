@@ -269,6 +269,12 @@ public final class DerivativeStore: @unchecked Sendable {
 
     /// The photo's normalised gain map (wire format), made once; nil for a photo without one
     /// (remembered as an empty file).
+    /// The gain map already made: `.some(nil)` for an SDR photo, nil when it hasn't been made yet.
+    public func cachedGainMap(id: String) -> Data?? {
+        guard let d = try? Data(contentsOf: gainMapURL(id: id)) else { return nil }
+        return .some(d.isEmpty ? nil : d)
+    }
+
     public func ensureGainMap(id: String, source: URL) throws -> Data? {
         let target = gainMapURL(id: id)
         let keyLock = lockFor(target.path)

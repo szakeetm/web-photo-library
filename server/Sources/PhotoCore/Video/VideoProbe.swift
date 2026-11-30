@@ -153,17 +153,9 @@ public enum VideoProbe {
 
     private static func probeFFprobe(url: URL) -> VideoProbeResult? {
         guard let ffmpeg = FFmpeg.locate() else { return nil }
-        let p = Process()
-        p.executableURL = FFmpeg.ffprobe(next: ffmpeg)
-        p.arguments = ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", url.path]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { return nil }
-        return parseFFprobe(data)
+        let args = ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", url.path]
+        guard let r = try? ProcessOutput.run(FFmpeg.ffprobe(next: ffmpeg), args), r.status == 0 else { return nil }
+        return parseFFprobe(r.stdout)
     }
 
     static func parseFFprobe(_ data: Data) -> VideoProbeResult? {

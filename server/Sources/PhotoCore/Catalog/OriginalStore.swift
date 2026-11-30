@@ -21,7 +21,23 @@ public protocol OriginalStore: Sendable {
     func prefetch(ids: [String], motionIds: [String], isCancelled: @escaping () -> Bool)
 }
 
+/// Runs blocking work (a fetch from a remote, a process) off the cooperative thread pool, whose few
+/// threads every request shares.
+public func offCooperativePool<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { cont in
+        DispatchQueue.global(qos: .userInitiated).async {
+            cont.resume(with: Result { try work() })
+        }
+    }
+}
+
 extension OriginalStore {
+    /// The original as a local file (fetched first, for a store that keeps it elsewhere), off the
+    /// cooperative thread pool: the way async code gets one.
+    public func file(_ id: String) async throws -> URL? { try await offCooperativePool { try self.original(id: id) } }
+    /// A Live Photo's motion clip as a local file, the same way.
+    public func motionFile(_ id: String) async throws -> URL? { try await offCooperativePool { try self.motion(id: id) } }
+
     public func pendingFetch(id: String) throws -> RemoteSource? { nil }
     /// Gets many originals (and Live Photo clips) onto this Mac ahead of reading them, in as few
     /// transfers as the store can; afterwards `original`/`motion` find them there. Best effort.

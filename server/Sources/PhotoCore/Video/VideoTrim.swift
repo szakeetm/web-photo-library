@@ -121,16 +121,10 @@ public enum VideoCutter {
         args += ["-i", source.path, "-map", "0", "-c", "copy", "-map_metadata", "0"]
         if let creationDate { args += ["-metadata", "creation_time=\(ISO8601DateFormatter().string(from: creationDate))"] }
         args.append(output.path)
-        let p = Process()
-        p.executableURL = ffmpeg
-        p.arguments = args
-        p.standardOutput = FileHandle.nullDevice
-        let err = Pipe()
-        p.standardError = err
-        try p.run()
-        let tail = err.fileHandleForReading.readDataToEndOfFile().suffix(400)
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { throw TrimError.failed(String(decoding: tail, as: UTF8.self)) }
+        let finalArgs = args
+        // waits for ffmpeg: off the threads requests share
+        let r = try await offCooperativePool { try ProcessOutput.run(ffmpeg, finalArgs) }
+        guard r.status == 0 else { throw TrimError.failed(String(decoding: r.stderr.suffix(400), as: UTF8.self)) }
     }
 
     /// `count` frames across the video side by side in one JPEG (the trim editor's filmstrip).

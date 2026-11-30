@@ -127,6 +127,8 @@ public final class ExportService: Sendable {
         let motionExt: String?
         let size: Int64
         let motionSize: Int64
+        /// The type the scan read from the file (e.g. public.heic).
+        let mime: String
         let info: ExportInfo
         var edited: Bool { ev > 0 || dated || trim != nil }
     }
@@ -174,7 +176,7 @@ public final class ExportService: Sendable {
                 out[id] = Item(id: id, kind: r["kind"], ev: r["editVersion"], dated: r["dated"],
                                trim: ts.flatMap { s in te.map { (s, $0) } },
                                name: name, motionExt: (r["stillOnly"] as Bool) ? nil : (r["motionRel"] as String?).map { ($0 as NSString).pathExtension },
-                               size: r["size"] ?? 0, motionSize: r["motionSize"] ?? 0, info: info)
+                               size: r["size"] ?? 0, motionSize: r["motionSize"] ?? 0, mime: r["mime"], info: info)
             }
             return out
         }
@@ -254,7 +256,8 @@ public final class ExportService: Sendable {
                 if it.kind == "photo" && it.ev > 0 {
                     mediaName = base + (o.format == .heic ? ".heic" : ".jpg")
                     entries.append(ExportEntry(path: prefix + mediaName, source: .edited(assetId: id), modified: date, bytes: it.size))
-                } else if it.kind == "photo", let src = try catalog.originals.original(id: id), !MetadataRewriter.supports(src) {
+                } else if it.kind == "photo", !MetadataRewriter.supports(type: it.mime) {
+                    // (decided from the type the scan read: planning never fetches a remote original)
                     // a format whose date can't be rewritten (RAW…): the original, the date in an XMP sidecar
                     entries.append(ExportEntry(path: prefix + mediaName, source: .original(assetId: id), modified: date, bytes: it.size))
                     forceXMP = it.dated
@@ -330,17 +333,17 @@ public final class ExportService: Sendable {
         case .data:
             return nil
         case .original(let id):
-            guard let url = try catalog.originals.original(id: id) else { throw ExportError.missing(entry.path) }
+            guard let url = try await catalog.originals.file(id) else { throw ExportError.missing(entry.path) }
             return (url, false)
         case .motion(let id, let dated):
-            guard let url = try catalog.originals.motion(id: id) else { throw ExportError.missing(entry.path) }
+            guard let url = try await catalog.originals.motionFile(id) else { throw ExportError.missing(entry.path) }
             guard dated, let a = try catalog.record(id: id) else { return (url, false) }
             let out = try tempURL(ext: url.pathExtension)
             try await VideoCutter.cut(source: url, end: nil, to: out, creationDate: a.takenAt, tzOffset: a.tzOffset, ffmpeg: ffmpeg)
             return (out, true)
         case .edited(let id):
             guard let f = try await editedFile(id: id, format: format) else {
-                guard let url = try catalog.originals.original(id: id) else { throw ExportError.missing(entry.path) }
+                guard let url = try await catalog.originals.file(id) else { throw ExportError.missing(entry.path) }
                 return (url, false)
             }
             return (f.url, f.temporary)
@@ -350,7 +353,7 @@ public final class ExportService: Sendable {
     /// A photo or video with its edits applied, or nil when it has none: pixel edits rendered at full
     /// size; an adjusted date written into a copy without re-encoding; a trim cut without re-encoding.
     public func editedFile(id: String, format: ImageFormat) async throws -> (url: URL, name: String, temporary: Bool)? {
-        guard let a = try catalog.record(id: id), let source = try catalog.originals.original(id: id) else { throw EditError.sourceUnavailable }
+        guard let a = try catalog.record(id: id), let source = try await catalog.originals.file(id) else { throw EditError.sourceUnavailable }
         let dated = a.writesDateOnExport
         if a.kind == "video" {
             let trim = try VideoTrimService(db: db).trim(id: id)
@@ -362,12 +365,15 @@ public final class ExportService: Sendable {
             return (out, source.lastPathComponent, true)
         }
         if a.editVersion > 0 {
-            let (url, name) = try edits.export(id: id, format: format)
+            // a full-size render: seconds of work, kept off the threads requests share
+            let edits = self.edits
+            let (url, name) = try await offCooperativePool { try edits.export(id: id, format: format) }
             return (url, name, false)
         }
         guard dated else { return nil }
         let out = try tempURL(ext: source.pathExtension)
-        guard MetadataRewriter.rewrite(source: source, to: out, takenAt: a.takenAt, tzOffset: a.tzOffset) else { return nil }
+        let (takenAt, tz) = (a.takenAt, a.tzOffset)
+        guard try await offCooperativePool({ MetadataRewriter.rewrite(source: source, to: out, takenAt: takenAt, tzOffset: tz) }) else { return nil }
         return (out, source.lastPathComponent, true)
     }
 
@@ -382,7 +388,7 @@ public final class ExportService: Sendable {
     /// folder export pick up where an earlier run stopped.
     public func run(_ entries: [ExportEntry], format: ImageFormat,
                     write: (ExportEntry, URL?, Data?) async throws -> Void,
-                    progress: (Int) -> Void, isCancelled: () -> Bool,
+                    progress: (Int) -> Void, isCancelled: @escaping @Sendable () -> Bool,
                     skipped: (String) -> Void = { _ in },
                     alreadyThere: (ExportEntry) -> Bool = { _ in false }) async throws {
         var problems: [String] = []
@@ -391,7 +397,8 @@ public final class ExportService: Sendable {
             // originals only on a remote source come in batches, ahead of being written
             if i % Self.prefetchBatch == 0 {
                 let batch = entries[i..<min(i + Self.prefetchBatch, entries.count)].filter { !alreadyThere($0) }
-                withoutActuallyEscaping(isCancelled) { prefetch(batch, isCancelled: $0) }
+                // a remote transfer of up to 50 files: off the threads requests share
+                try await offCooperativePool { self.prefetch(batch, isCancelled: isCancelled) }
             }
             if alreadyThere(e) {
                 progress(i + 1)

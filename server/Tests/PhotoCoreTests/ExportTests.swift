@@ -190,10 +190,10 @@ import GRDB
         let (ex, entries, _) = try library()
         let out = Fixtures.tempDir()
         // the first run stops after one file, leaving a cut-off file behind
-        var n = 0
+        let n = LockedBox(0)
         await #expect(throws: ExportError.self) {
-            try await ex.run(entries, format: .jpeg, write: ExportService.writeToFolder(out), progress: { n = $0 },
-                             isCancelled: { n >= 1 })
+            try await ex.run(entries, format: .jpeg, write: ExportService.writeToFolder(out), progress: { v in n.mutate { $0 = v } },
+                             isCancelled: { n.value >= 1 })
         }
         try Data("cut".utf8).write(to: out.appendingPathComponent(entries[1].path + ".partial"))
         var written: [String] = []

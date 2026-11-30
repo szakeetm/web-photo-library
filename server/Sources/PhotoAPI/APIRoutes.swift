@@ -176,7 +176,7 @@ struct APIRoutes {
                             commit: BuildInfo.current.commit, commitDate: BuildInfo.current.commitDate, dirty: BuildInfo.current.dirty))
         }
 
-        api.get("settings") { _, _ in try settingsResponse() }
+        api.get("settings") { _, _ in try await settingsResponse() }
 
         api.put("settings") { req, ctx in
             let body = try await req.decode(as: SettingsBody.self, context: ctx)
@@ -266,13 +266,13 @@ struct APIRoutes {
                 }
                 try services.settings.set(.mapStyleURL, t.isEmpty ? nil : t)
             }
-            return try settingsResponse()
+            return try await settingsResponse()
         }
 
         api.post("data/move") { req, ctx in
             let body = try await req.decode(as: MoveBody.self, context: ctx)
             if services.dataLocationMissing { return errorResponse(.conflict, "The data location is unavailable.") }
-            if services.jobs.current() != nil || services.jobs.recent(limit: 5).contains(where: { $0.state == "queued" }) {
+            if services.jobs.current() != nil || !services.jobs.active().isEmpty {
                 return errorResponse(.conflict, "Wait for running jobs to finish first.")
             }
             let target = URL(fileURLWithPath: body.path, isDirectory: true)
@@ -300,7 +300,7 @@ struct APIRoutes {
             let dataDir = services.paths.dataDir
             let budget = try RemoteSources.cacheBytes(services.settings)
             try await blocking { OriginalsCache.evict(dataDir: dataDir, budget: budget, force: true) }
-            return try settingsResponse()
+            return try await settingsResponse()
         }
 
         api.post("server/restart") { _, _ in
@@ -694,11 +694,18 @@ struct APIRoutes {
 
         // The photo's HDR gain map for the editor (NormalizedGainMap wire format); 204 for SDR photos.
         api.get("gainmap/:id") { _, ctx in
-            guard let id = validId(ctx), let source = try await services.catalog.originals.file(id) else { throw HTTPError(.notFound) }
+            guard let id = validId(ctx) else { throw HTTPError(.notFound) }
             let cache = "public, max-age=31536000, immutable"
             if try isVideo(id) { return Response(status: .noContent, headers: [.cacheControl: cache]) }
             let store = services.derivatives()
-            let data = try await renderLimiter.run { try await blocking { try store.ensureGainMap(id: id, source: source) } }
+            // the original (maybe a large file on a remote) only when the gain map isn't made yet
+            let data: Data?
+            if let made = store.cachedGainMap(id: id) {
+                data = made
+            } else {
+                guard let source = try await services.catalog.originals.file(id) else { throw HTTPError(.notFound) }
+                data = try await renderLimiter.run { try await blocking { try store.ensureGainMap(id: id, source: source) } }
+            }
             guard let data else { return Response(status: .noContent, headers: [.cacheControl: cache]) }
             return Response(status: .ok, headers: [.contentType: "application/octet-stream", .cacheControl: cache],
                             body: .init(byteBuffer: ByteBuffer(bytes: data)))
@@ -864,7 +871,14 @@ struct APIRoutes {
         ], body: body)
     }
 
-    func settingsResponse() throws -> Response {
+    /// Settings with what they cost on disk: walks the cache and the originals mirror (tens of
+    /// thousands of files), so it runs off the threads requests share.
+    func settingsResponse() async throws -> Response {
+        let routes = self
+        return try await blocking { try routes.settingsResponseNow() }
+    }
+
+    func settingsResponseNow() throws -> Response {
         let s = services.settings
         let dbBytes = ["", "-wal"].reduce(Int64(0)) { sum, suffix in
             let attrs = try? FileManager.default.attributesOfItem(atPath: services.paths.databaseURL.path + suffix)

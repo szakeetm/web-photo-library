@@ -44,9 +44,8 @@ extension JobRunner {
 
     /// A scan of `root` (or of every source) running, else one waiting.
     func scanState(_ root: String) -> ScanState {
-        let scans = recent(limit: 20).filter { j in
-            ["queued", "running"].contains(j.state)
-                && (j.kind == JobKind.reindex.rawValue || j.kind == JobKind.rebuildCaches.rawValue
+        let scans = active().filter { j in
+            (j.kind == JobKind.reindex.rawValue || j.kind == JobKind.rebuildCaches.rawValue
                     || (j.kind == JobKind.detectChanges.rawValue && (j.target == nil || j.target == root)))
         }
         if scans.contains(where: { $0.state == "running" }) { return .running }

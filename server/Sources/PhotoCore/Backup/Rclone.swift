@@ -59,9 +59,9 @@ public struct Rclone: Sendable {
     /// Its output goes to temporary files, not pipes: a process started meanwhile (ffmpeg, another
     /// rclone) inherits open pipe ends, and waiting for a pipe to end would then wait for that
     /// process too.
-    @discardableResult
     /// Runs rclone; `line` hears each line it logs. When `isCancelled` turns true, rclone is stopped
     /// and `RcloneError.cancelled` thrown.
+    @discardableResult
     public func run(_ args: [String], line: ((String) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> Data {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("rclone-\(UUID().uuidString)")

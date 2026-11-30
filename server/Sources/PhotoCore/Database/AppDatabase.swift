@@ -368,6 +368,10 @@ public final class AppDatabase: Sendable {
                     failed BOOLEAN NOT NULL DEFAULT 0)
                 """)
         }
+        m.registerMigration("v26-job-state") { db in
+            // "is a scan waiting?" is asked often; the job history only grows
+            try db.execute(sql: "CREATE INDEX job_state ON job(state) WHERE state IN ('queued', 'running')")
+        }
         return m
     }
 }

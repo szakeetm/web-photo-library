@@ -70,10 +70,3 @@ func fileResponse(path: String, contentType: String, request: Request, context: 
     }
 }
 
-extension OriginalStore {
-    /// The original as a local file (fetched first, for a store that keeps it elsewhere), off the
-    /// cooperative thread pool.
-    func file(_ id: String) async throws -> URL? { try await blocking { try self.original(id: id) } }
-    /// A Live Photo's motion clip as a local file, the same way.
-    func motionFile(_ id: String) async throws -> URL? { try await blocking { try self.motion(id: id) } }
-}

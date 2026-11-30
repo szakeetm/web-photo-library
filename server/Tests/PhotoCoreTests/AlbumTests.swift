@@ -83,6 +83,23 @@ import GRDB
         #expect(try e.albums.search("\"; DROP TABLE asset; --").isEmpty)
     }
 
+    /// After the first search only changed photos are indexed again; an album change rebuilds it all.
+    @Test func searchIndexFollowsChanges() throws {
+        let e = try env()
+        #expect(try e.albums.search("sunset").isEmpty)
+        try e.db.writer.write {
+            try $0.execute(sql: "UPDATE asset SET description = 'Sunset' WHERE id = ?", arguments: [e.ids[2]])
+            try ChangeLog.record($0, entity: "asset", id: e.ids[2], op: "upsert")
+        }
+        #expect(try e.albums.search("sunset") == [e.ids[2]])
+        #expect(try e.albums.search("tabby").isEmpty)              // its old description is gone
+        #expect(try e.albums.search("cat") == [e.ids[2]])        // the rest of its text is still there
+        let a = try e.albums.create(title: "Weekend", assetIds: [e.ids[0]])
+        #expect(try e.albums.search("weekend") == [e.ids[0]])
+        try e.albums.delete(id: a.id)
+        #expect(try e.albums.search("weekend").isEmpty)
+    }
+
     @Test func catalogIncludesAlbums() throws {
         let e = try env()
         let a = try e.albums.create(title: "Mix", assetIds: [e.ids[2], e.ids[0]])

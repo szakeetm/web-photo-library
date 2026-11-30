@@ -50,6 +50,9 @@ public enum MetadataRewriter {
                                          UTType.png.identifier, UTType.tiff.identifier]
 
     /// Whether `url`'s format can be rewritten losslessly.
+    /// Whether a file of this type (UTI, as `Asset.mime` holds it) can have its date rewritten.
+    public static func supports(type: String) -> Bool { supported.contains(type) }
+
     public static func supports(_ url: URL) -> Bool {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), let type = CGImageSourceGetType(src) else { return false }
         return supported.contains(type as String)

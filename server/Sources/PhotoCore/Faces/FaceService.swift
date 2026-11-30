@@ -72,15 +72,22 @@ public final class FaceService: Sendable {
         }
     }
 
-    /// Stores the faces found in one photo (replacing an older scan's unassigned faces) and assigns them.
-    public func store(assetId: String, faces: [DetectedFace]) throws {
+    /// Every person's centre, as `store` matches new faces against them. Working them out reads every
+    /// assigned face: a scan of many photos computes them once in a while (`centroids` below), not per photo.
+    public func centroids() throws -> [Int64: [Float]] {
+        try db.writer.read { try Self.centroids($0) }
+    }
+
+    /// Stores the faces found in one photo (replacing an older scan's unassigned faces) and assigns them
+    /// to the people whose `centroids` they match (worked out now when not given).
+    public func store(assetId: String, faces: [DetectedFace], centroids given: [Int64: [Float]]? = nil) throws {
         try db.writer.write { d in
             // Keep faces the user already named/assigned; drop the rest of an older scan.
             let keptUser = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM face WHERE assetId = ? AND assignment = 'user'", arguments: [assetId]) ?? 0
             if keptUser == 0 {
                 try d.execute(sql: "DELETE FROM face WHERE assetId = ?", arguments: [assetId])
             }
-            let centroids = try Self.centroids(d)
+            let centroids = faces.isEmpty || keptUser > 0 ? [:] : try given ?? Self.centroids(d)
             if keptUser == 0 {
                 for f in faces {
                     try d.execute(sql: "INSERT INTO face (assetId, x, y, w, h, quality, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)",

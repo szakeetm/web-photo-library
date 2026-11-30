@@ -121,6 +121,14 @@ public final class JobRunner: @unchecked Sendable {
         try? db.writer.read { try JobRow.filter(Column("state") == "running").fetchOne($0) }
     }
 
+    /// Every job waiting or running (however many finished since).
+    public func active() -> [JobRow] {
+        (try? db.writer.read { try JobRow.filter(["queued", "running"].contains(Column("state"))).order(Column("id")).fetchAll($0) }) ?? []
+    }
+
+    /// Whether a job of `kind` is waiting or running.
+    public func isActive(_ kind: JobKind) -> Bool { active().contains { $0.kind == kind.rawValue } }
+
     public func recent(limit: Int = 10) -> [JobRow] {
         (try? db.writer.read { try JobRow.order(Column("id").desc).limit(limit).fetchAll($0) }) ?? []
     }
@@ -340,7 +348,7 @@ public final class JobRunner: @unchecked Sendable {
         guard let dataDir, FaceAnalyzer.modelInstalled(dataDir: dataDir),
               (try? settings.get(.facesEnabled)) ?? true,
               let pending = try? FaceService(db: db).pendingAssets(limit: 1), !pending.isEmpty else { return }
-        let queued = recent(limit: 10).contains { $0.kind == JobKind.faces.rawValue && ($0.state == "queued" || $0.state == "running") }
+        let queued = isActive(.faces)
         if !queued { enqueue(.faces) }
     }
 
@@ -356,7 +364,7 @@ public final class JobRunner: @unchecked Sendable {
         // own work never gets one (Vision then waits forever). Tests that need analysis run the job.
         guard !Self.underTests, (try? settings.get(.objectsEnabled)) ?? true else { return }
         guard let pending = try? Self.pendingAnalysis(db, limit: 1), !pending.isEmpty else { return }
-        let queued = recent(limit: 10).contains { $0.kind == JobKind.objects.rawValue && ($0.state == "queued" || $0.state == "running") }
+        let queued = isActive(.objects)
         if !queued { enqueue(.objects) }
     }
 
@@ -385,7 +393,7 @@ public final class JobRunner: @unchecked Sendable {
     public func enqueueLiveAnalysisIfNeeded() {
         guard !Self.underTests, (try? settings.get(.liveAnalysisEnabled)) ?? true else { return }
         guard let pending = try? LiveAnalysis.pending(db, limit: 1), !pending.isEmpty else { return }
-        let queued = recent(limit: 10).contains { $0.kind == JobKind.liveAnalysis.rawValue && ($0.state == "queued" || $0.state == "running") }
+        let queued = isActive(.liveAnalysis)
         if !queued { enqueue(.liveAnalysis) }
     }
 
@@ -542,6 +550,9 @@ public final class JobRunner: @unchecked Sendable {
         return "\(ids.count) photos and videos looked at: text found in \(withText.current)"
     }
 
+    /// Photos between refreshes of the people's centres during a faces scan.
+    static let centroidRefresh = 250
+
     private func scanFaces(id: Int64, isCancelled: @escaping () -> Bool) throws -> String {
         guard (try? settings.get(.facesEnabled)) ?? true else { return "Face recognition is turned off." }
         guard let dataDir else { throw FaceError.modelMissing("no data location") }
@@ -553,9 +564,13 @@ public final class JobRunner: @unchecked Sendable {
         let ids = try faces.pendingAssets()
         let report = progressReporter(id, phase: "faces")
         var found = 0
+        // People's centres drift only a little as faces join them: refreshed now and then, not per photo
+        // (reading every face each time made the scan slow down with the library, holding the writer).
+        var centroids = try faces.centroids()
         for (i, assetId) in ids.enumerated() {
             InteractiveWork.yield()
             if isCancelled() { throw ScanError.cancelled }
+            if i > 0 && i % Self.centroidRefresh == 0 { centroids = try faces.centroids() }
             autoreleasepool {
                 do {
                     var preview = store.url(id: assetId, kind: .preview, format: .heic)
@@ -566,7 +581,7 @@ public final class JobRunner: @unchecked Sendable {
                     let image = try DerivativeStore.downscaled(source: preview, maxPixel: DerivativeKind.preview.maxPixel)
                     let detected = try analyzer.analyze(image)
                     found += detected.count
-                    try faces.store(assetId: assetId, faces: detected)
+                    try faces.store(assetId: assetId, faces: detected, centroids: centroids)
                 } catch {
                     // unreadable photo: mark it scanned so it isn't retried forever
                     try? faces.store(assetId: assetId, faces: [])
