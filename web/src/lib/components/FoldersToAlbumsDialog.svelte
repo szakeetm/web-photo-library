@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusTrap } from '#lib/focusTrap.ts';
 	// Turning folders into albums: one album per folder, with the folder's photos (subfolders included),
 	// named after the folder unless the name is changed here.
 	import { onMount } from 'svelte';
@@ -47,7 +48,7 @@
 </script>
 
 <div class="scrim" role="presentation" onclick={() => !busy && onCancel()}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="f2a-title">
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="f2a-title" {@attach focusTrap}>
 <form
 	onsubmit={(e) => {
 		e.preventDefault();

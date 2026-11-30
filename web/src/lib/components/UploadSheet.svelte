@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatBytes } from '#lib/format.ts';
 	import { uploads, uploadUI } from '#lib/uploadsInstance.svelte.ts';
 	import Icon from './Icon.svelte';
 
@@ -12,7 +13,6 @@
 		failed: 'Failed'
 	};
 	const failed = $derived(uploads.items.filter((i) => i.status === 'failed').length);
-	const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
 </script>
 
 {#if uploadUI.open}
@@ -30,7 +30,7 @@
 				<li class={i.status}>
 					<div class="name">{i.name}</div>
 					<div class="status muted">
-						{label[i.status]}{i.status === 'uploading' ? ` ${Math.round(i.progress * 100)}%` : ''} · {mb(i.size)}
+						{label[i.status]}{i.status === 'uploading' ? ` ${Math.round(i.progress * 100)}%` : ''} · {formatBytes(i.size)}
 						{#if i.error}<span class="err">— {i.error}</span>{/if}
 					</div>
 					{#if i.status === 'uploading'}<div class="bar"><div style="width: {i.progress * 100}%"></div></div>{/if}

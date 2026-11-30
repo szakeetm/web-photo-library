@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focusTrap.ts';
 	// Exporting a selection, albums or the whole library.
 	//
 	// Desktop: the Mac builds the export — originals, with edits, or both (the originals of edited
@@ -23,7 +24,8 @@
 		type ExportStatus,
 		type ImageFmt
 	} from '#lib/api.ts';
-	import { downloadUrl, iosStandalone, isIOS } from '#lib/download.ts';
+	import { downloadUrl, ensureOk, iosStandalone, isIOS, responseFile } from '#lib/download.ts';
+	import { formatBytes } from '#lib/format.ts';
 	import { isEdited } from '#lib/gridView.svelte.ts';
 	import { sortByLocalTime } from '#lib/dates.ts';
 	import { app } from '#lib/state.svelte.ts';
@@ -134,9 +136,10 @@
 	$effect(() => {
 		if (!zipAllowed && target === 'zip' && canWriteFolders) target = 'files';
 	});
-	const GB = 1e9;
 	const device = /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'iPad';
-	const size = (n: number) => (n >= GB ? `${(n / GB).toFixed(n >= 10 * GB ? 0 : 1)} GB` : mb(n));
+	const size = formatBytes;
+	/** Above this, a ZIP on a phone is a lot to hold. */
+	const GB = 1e9;
 	const count = (n: number) => n.toLocaleString();
 	const skippedCount = $derived(target === 'files' ? (progress?.skipped.length ?? 0) : (status?.skippedCount ?? 0));
 
@@ -159,11 +162,6 @@
 		return out;
 	}
 
-	function nameOf(res: Response, fallback: string) {
-		const m = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('content-disposition') ?? '');
-		return m ? decodeURIComponent(m[1]) : fallback;
-	}
-
 	async function share() {
 		const list = plan();
 		phase = 'fetching';
@@ -174,11 +172,10 @@
 		try {
 			const out: File[] = [];
 			for (const [url, fallback, keepName] of list) {
-				const res = await fetch(url, { signal: controller.signal });
-				if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
-				const blob = await res.blob();
-				bytes += blob.size;
-				out.push(new File([blob], keepName ? fallback : nameOf(res, fallback), { type: blob.type }));
+				const res = await ensureOk(await fetch(url, { signal: controller.signal }));
+				const file = await responseFile(res, fallback, { keepName });
+				bytes += file.size;
+				out.push(file);
 				done++;
 			}
 			if (!navigator.canShare?.({ files: out })) throw new Error("These files can't be shared from here.");
@@ -279,11 +276,11 @@
 		onClose();
 	}
 
-	const mb = (n: number) => (n >= 10e6 ? (n / 1e6).toFixed(0) : (n / 1e6).toFixed(1)) + ' MB';
+	const mb = formatBytes;
 </script>
 
 <div class="scrim" role="presentation" onclick={phase === 'running' ? undefined : cancel}></div>
-<div class="sheet" class:wide={!viaShare} role="dialog" aria-modal="true" aria-label="Export">
+<div class="sheet" class:wide={!viaShare} role="dialog" aria-modal="true" aria-label="Export" {@attach modal(onClose)}>
 	{#if phase === 'choose'}
 		<h3>Export {what}</h3>
 		{#if edited}

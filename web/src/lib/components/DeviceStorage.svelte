@@ -1,23 +1,23 @@
 <script lang="ts">
 	// Settings → This device: what the image cache holds, its size limit, downloaded albums and folders.
 	import { onMount } from 'svelte';
-	import { cacheTotals, clearImages, deleteImages, evictToLimit, getLimit, pinnedKeys, setLimit, usage, type CacheUsage } from '#lib/imageCache.ts';
+	import { formatBytes } from '#lib/format.ts';
+	import { CACHE_LIMIT_CHOICES, DEFAULT_LIMIT, cacheTotals, clearImages, deleteImages, evictToLimit, getLimit, pinnedKeys, setLimit, usage, type CacheUsage } from '#lib/imageCache.ts';
 	import { pins, pinStatus } from '#lib/pins.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import type { PinRecord } from '#lib/db.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { folderHref } from '#lib/sources.ts';
 
-	const LIMITS = [0.5, 1, 2, 5, 10, 20].map((gb) => gb * 1024 ** 3);
+	const LIMITS = CACHE_LIMIT_CHOICES;
 	let u = $state<CacheUsage | null>(null);
-	let limit = $state(2 * 1024 ** 3);
+	let limit = $state(DEFAULT_LIMIT);
 	let quota = $state<number | null>(null);
 	let persisted = $state<boolean | null>(null);
 	let busy = $state(false);
 
-	const fmt = (n: number) =>
-		n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2)} GB`;
-	const fmtLimit = (n: number) => (n < 1024 ** 3 ? `${Math.round(n / 1024 ** 2)} MB` : `${n / 1024 ** 3} GB`);
+	const fmt = formatBytes;
+	const fmtLimit = (n: number) => (n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${n / 1e9} GB`);
 
 	/** The running totals the last full read was made at: reading every entry (tens of thousands) is
 	 *  only worth it when something changed. */

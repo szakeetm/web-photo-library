@@ -7,6 +7,7 @@ import { previewUrl, thumbUrl, type CatalogAlbum, type CatalogAsset, type Folder
 import { db, type PinRecord } from './db';
 import { cacheAndPin, evictToLimit, getLimit, NetworkError, releasePins } from './imageCache';
 import { net } from './net.svelte';
+import { formatBytes } from './format';
 import { app, onSynced } from './state.svelte';
 
 /** Every image a downloaded album needs on this device. */
@@ -53,7 +54,7 @@ const BYTES_PER_PHOTO = 0.45e6;
 export function confirmDownload(title: string, photos: number, nested = false): boolean {
 	if (photos <= LARGE_DOWNLOAD) return true;
 	const size = photos * BYTES_PER_PHOTO;
-	const approx = size < 1e9 ? `${Math.round(size / 1e7) * 10} MB` : `${(size / 1e9).toFixed(1)} GB`;
+	const approx = formatBytes(size);
 	return confirm(
 		`“${title}” has ${photos.toLocaleString()} photos${nested ? ' (including subfolders)' : ''}.\n` +
 			`Downloading keeps about ${approx} on this device, and takes a while: keep the app open until it finishes.\n\nDownload?`
@@ -65,12 +66,11 @@ export const folderPinId = (folder: FolderNode) => -folder.id;
 /** Share of a download done, 0…1 (images, i.e. thumbnails and previews). */
 export const pinProgress = (p: PinRecord) => (p.state === 'done' ? 1 : p.total ? Math.min(1, p.done / p.total) : 0);
 
-const fmtBytes = (n: number) => (n < 1e9 ? `${(n / 1e6).toFixed(0)} MB` : `${(n / 1e9).toFixed(1)} GB`);
 
 /** "Downloading 42%", "Download paused 42%" (offline) or "Downloaded (120 MB)". */
 export function pinStatus(p: PinRecord, online: boolean): string {
 	if (p.state === 'downloading') return `${online ? 'Downloading' : 'Download paused'} ${Math.floor(pinProgress(p) * 100)}%`;
-	return `Downloaded${p.bytes ? ` (${fmtBytes(p.bytes)})` : ''}`;
+	return `Downloaded${p.bytes ? ` (${formatBytes(p.bytes)})` : ''}`;
 }
 
 const CONCURRENCY = 4;

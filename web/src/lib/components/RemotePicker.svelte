@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focusTrap.ts';
 	// Modal that browses rclone remotes on the server (pCloud, S3, SFTP… as set up with `rclone config`)
 	// and returns the chosen folder as an rclone path ("remote:folder/sub"). A path can also be typed.
 	import { api } from '#lib/api.ts';
@@ -77,7 +78,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={onCancel}></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-label={title}>
+<div class="dialog" role="dialog" aria-modal="true" aria-label={title} {@attach modal(onCancel)}>
 	<header>
 		<h2>{title}</h2>
 		<button class="icon-btn" onclick={onCancel} aria-label="Close"><Icon name="close" /></button>

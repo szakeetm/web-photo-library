@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusTrap } from '#lib/focusTrap.ts';
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
@@ -212,7 +213,7 @@
 {#if app.updateRequired || ((updated.current || app.newWebVersion) && !updateLater)}
 	<!-- A server that changed its API can't serve this app any more: then updating is the only way on.
 	     A new build of the app alone can wait (an edit in progress, say): Later asks again in an hour. -->
-	<div class="update" role="alertdialog" aria-modal="true" aria-labelledby="update-title">
+	<div class="update" role="alertdialog" aria-modal="true" aria-labelledby="update-title" {@attach focusTrap}>
 		<div class="update-card">
 			<h2 id="update-title">{app.updateRequired ? 'Update required' : 'Update available'}</h2>
 			<p class="muted">

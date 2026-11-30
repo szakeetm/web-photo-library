@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { modal } from '#lib/focusTrap.ts';
 	// Export: original, the edit rendered at full resolution on the Mac, or (videos that needed one) the
 	// converted copy. Phones get the share sheet (needs a fresh tap once the file is ready); desktops
 	// download. Videos download as links (they can be hundreds of MB), except in an iOS Home Screen app,
 	// where any download traps the app: there they are read into memory for the share sheet too.
 	import { api, CLIENT_API_VERSION, exportUrl, originalUrl, videoDownloadUrl, type CatalogAsset, type ConvertedInfo } from '#lib/api.ts';
-	import { iosStandalone, isIOS, saveBlob } from '#lib/download.ts';
+	import { ensureOk, iosStandalone, isIOS, responseFile, saveBlob } from '#lib/download.ts';
+	import { formatBytes } from '#lib/format.ts';
+	import { codecLabel } from '#lib/video.ts';
 	import { onDestroy } from 'svelte';
 
 	let { asset, onClose }: { asset: CatalogAsset; onClose: () => void } = $props();
@@ -40,25 +43,17 @@
 
 	const convertedName = $derived(asset.name.replace(/\.[^.]*$/, '') + '-converted.mp4');
 	const fraction = $derived(expected ? Math.min(1, received / expected) : null);
-	const mb = (n: number) => (n >= 10e6 ? (n / 1e6).toFixed(0) : (n / 1e6).toFixed(1)) + ' MB';
-	const size = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : mb(n));
-	const codecNames: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1', prores: 'ProRes', mpeg4: 'MPEG-4', mjpeg: 'Motion JPEG' };
+	const mb = formatBytes;
 	/** "HEVC · 3840×2160 · 412 MB", leaving out what isn't known. */
 	function details(codec: string | undefined, w: number, h: number, bytes: number | undefined) {
 		return [
-			codec ? (codecNames[codec] ?? codec.toUpperCase()) : null,
+			codec ? codecLabel(codec) : null,
 			w > 0 && h > 0 ? `${w}×${h}` : null,
-			bytes ? size(bytes) : null,
+			bytes ? formatBytes(bytes) : null,
 		].filter(Boolean).join(' · ');
 	}
 	const originalDetails = $derived(details(asset.vc, asset.w, asset.h, asset.sz));
 	const convertedDetails = $derived(converted ? details(converted.codec, converted.w, converted.h, converted.size) : '');
-
-	function filename(res: Response, fallback: string) {
-		const cd = res.headers.get('content-disposition') ?? '';
-		const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-		return m ? decodeURIComponent(m[1]) : fallback;
-	}
 
 	async function prepare(url: string, fallback: string, render = false) {
 		rendering = render;
@@ -73,23 +68,19 @@
 				const where = await api.originalWhere(asset.id, controller.signal);
 				if (where && !where.onMac) fetchingFrom = where.remote ?? 'the remote';
 			}
-			const res = await fetch(url, { signal: controller.signal, headers: { 'X-Client-API-Version': String(CLIENT_API_VERSION) } });
-			if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+			const res = await ensureOk(
+				await fetch(url, { signal: controller.signal, headers: { 'X-Client-API-Version': String(CLIENT_API_VERSION) } })
+			);
 			expected = Number(res.headers.get('content-length')) || null;
 			fetchingFrom = null;
 			phase = 'downloading';
-			const chunks: Uint8Array[] = [];
-			const reader = res.body!.getReader();
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				chunks.push(value);
-				received += value.byteLength;
-			}
-			phase = 'assembling';
-			await new Promise((r) => setTimeout(r, 50)); // let the step show before the (blocking) join
-			const type = res.headers.get('content-type')?.split(';')[0] ?? '';
-			file = new File(chunks as BlobPart[], filename(res, fallback), { type });
+			file = await responseFile(res, fallback, {
+				onBytes: (n) => (received = n),
+				beforeJoin: async () => {
+					phase = 'assembling';
+					await new Promise((r) => setTimeout(r, 50)); // let the step show before the (blocking) join
+				}
+			});
 			if ((touch || iosStandalone) && navigator.canShare?.({ files: [file] })) {
 				phase = 'ready';
 			} else if (iosStandalone) {
@@ -126,7 +117,7 @@
 </script>
 
 <div class="scrim" role="presentation" onclick={cancel}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-label="Export">
+<div class="sheet" role="dialog" aria-modal="true" aria-label="Export" {@attach modal(onClose)}>
 	{#if phase === 'choose'}
 		<h3>Export</h3>
 		{#if isVideo && (asset.tr || dated)}

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { focusTrap } from '#lib/focusTrap.ts';
+	import { formatBytes } from '#lib/format.ts';
 	// Restoring a backup: choose where it is (any rclone location), see what it holds and whether
 	// it can be restored here (the database opens with this server, the library folders it points at
 	// are still where they were), then restore — the server downloads it and restarts with it.
@@ -21,7 +23,6 @@
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	onDestroy(() => clearTimeout(timer));
 
-	const fmtBytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} KB`);
 	const when = (iso: string) => isoDateTime(iso);
 
 	async function inspect() {
@@ -89,7 +90,7 @@
 </script>
 
 <div class="scrim" role="presentation" onclick={phase === 'choose' ? onClose : undefined}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-label="Restore a backup">
+<div class="sheet" role="dialog" aria-modal="true" aria-label="Restore a backup" {@attach focusTrap}>
 	{#if phase === 'choose'}
 		<h3>Restore a backup</h3>
 		<div class="where">
@@ -105,8 +106,8 @@
 			{#if inspection.manifest}
 				{@const m = inspection.manifest}
 				<p class="summary">
-					Made {when(m.createdAt)}: {m.assets.toLocaleString()} photos and videos, {m.albums} albums, database {fmtBytes(inspection.databaseBytes)},
-					{inspection.uploadsFiles.toLocaleString()} uploads ({fmtBytes(inspection.uploadsBytes)}).
+					Made {when(m.createdAt)}: {m.assets.toLocaleString()} photos and videos, {m.albums} albums, database {formatBytes(inspection.databaseBytes)},
+					{inspection.uploadsFiles.toLocaleString()} uploads ({formatBytes(inspection.uploadsBytes)}).
 				</p>
 			{/if}
 			<ul class="checks">

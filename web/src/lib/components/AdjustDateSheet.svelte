@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focusTrap.ts';
 	// Adjust Date & Time for one photo or a selection. The change is kept on the server only (the
 	// library's files are never touched); exports with edits write it into the copies. With several
 	// photos the earliest one gets the chosen time and the others move by the same amount (keeping
@@ -46,7 +47,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={onClose}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-label="Adjust date and time">
+<div class="sheet" role="dialog" aria-modal="true" aria-label="Adjust date and time" {@attach modal(onClose)}>
 	<header>
 		<h2>Adjust Date & Time</h2>
 		<button class="icon-btn" onclick={onClose} aria-label="Close"><Icon name="close" /></button>

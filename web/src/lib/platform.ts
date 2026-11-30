@@ -37,3 +37,13 @@ export function shortcut(key: string, shift = false): string {
  */
 export const playsHevc =
 	typeof document !== 'undefined' && document.createElement('video').canPlayType('video/mp4; codecs="hvc1.2.4.L153.B0"') !== '';
+
+/** Running as an installed app (Home Screen, Dock, Install app), not in a browser tab. */
+export const installedApp =
+	typeof window !== 'undefined' &&
+	(matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true);
+
+/** Safari (on a Mac: File → Add to Dock). */
+export const isSafari = !!nav && /^((?!chrome|android|crios|fxios).)*safari/i.test(nav.userAgent);
+
+export const isAndroid = !!nav && /Android/.test(nav.userAgent);

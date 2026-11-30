@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusTrap } from '#lib/focusTrap.ts';
 	// Duplicates: photos that are the same picture (copies: re-saved, resized, converted); shots that
 	// are only alike (bursts, crops) aren't listed. Keep one: it gets the others' albums and favourite, and the
 	// other copies go to the Trash (uploads are moved there; copies in folders, Photos libraries and rclone
@@ -180,7 +181,7 @@
 {#if comparing}
 	{@const g = comparing.g}
 	{@const it = g.items[comparing.i]}
-	<div class="compare" role="dialog" aria-modal="true" aria-label="Copies of this photo">
+	<div class="compare" role="dialog" aria-modal="true" aria-label="Copies of this photo" {@attach focusTrap}>
 		<div class="cbar">
 			<span>{comparing.i + 1} of {g.items.length}</span>
 			<button class="cclose" onclick={() => (comparing = null)} aria-label="Close">✕</button>

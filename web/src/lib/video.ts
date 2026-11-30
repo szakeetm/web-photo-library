@@ -16,7 +16,7 @@ export function isStreamedMedia(pathname: string): boolean {
 export function codecLabel(codec: string): string {
 	const names: Record<string, string> = {
 		h264: 'H.264', hevc: 'HEVC', vp8: 'VP8', vp9: 'VP9', av1: 'AV1', mpeg4: 'MPEG-4', mp4v: 'MPEG-4', prores: 'ProRes',
-		h263: 'H.263', jpeg: 'MJPEG', dmb1: 'MJPEG (OpenDML)'
+		h263: 'H.263', jpeg: 'MJPEG', mjpeg: 'MJPEG', dmb1: 'MJPEG (OpenDML)'
 	};
 	return names[codec.toLowerCase()] ?? codec.toUpperCase();
 }
@@ -27,10 +27,4 @@ export function contentRangeTotal(header: string | null): number | null {
 	return m ? Number(m[1]) : null;
 }
 
-/** "840 KB", "12.4 MB", "1.27 GB". */
-export function formatBytes(n: number): string {
-	if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} KB`;
-	if (n < 1e9) return `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)} MB`;
-	if (n < 1e12) return `${(n / 1e9).toFixed(n < 1e11 ? 2 : 0)} GB`;
-	return `${(n / 1e12).toFixed(2)} TB`;
-}
+export { formatBytes } from './format';

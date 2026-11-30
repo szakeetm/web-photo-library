@@ -96,3 +96,9 @@ a {
 	color: var(--fg-secondary);
 }
 
+
+/* A dialog takes focus itself when it opens (focusTrap): no ring around the whole sheet. */
+[role='dialog']:focus,
+[role='alertdialog']:focus {
+	outline: none;
+}

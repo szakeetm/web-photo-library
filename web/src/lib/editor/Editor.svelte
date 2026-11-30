@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusTrap } from '#lib/focusTrap.ts';
 	// Photo editor. Desktop: Lightroom-style panels beside the image. Phone: Photos-style — the image,
 	// a row of adjustment buttons with a ruler dial, and a Crop tab. Both render with the shared WebGPU
 	// pipeline on the unedited 2048 px preview; Done sends the recipe to the server, which renders the
@@ -525,7 +526,7 @@
 	};
 </script>
 
-<div class="editor" class:wide class:narrow={!wide} role="dialog" aria-modal="true" aria-label="Edit photo">
+<div class="editor" class:wide class:narrow={!wide} role="dialog" aria-modal="true" aria-label="Edit photo" {@attach focusTrap}>
 	{#if wide}
 		<header class="toolbar">
 			<button class="tb" onclick={cancel}>Cancel</button>

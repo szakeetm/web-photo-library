@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focusTrap.ts';
 	// Sheet listing albums to add photos to, plus "New Album".
 	import { thumbUrl } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
@@ -16,7 +17,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={onCancel}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-label="Add to album">
+<div class="sheet" role="dialog" aria-modal="true" aria-label="Add to album" {@attach modal(onCancel)}>
 	<header>
 		<h2>Add {count} {count === 1 ? 'photo' : 'photos'} to…</h2>
 		<button class="icon-btn" onclick={onCancel} aria-label="Close"><Icon name="close" /></button>

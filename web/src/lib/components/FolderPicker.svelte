@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focusTrap.ts';
 	// Modal that browses directories on the server (Mac) and returns the chosen path.
 	import { api, type DirListing } from '#lib/api.ts';
 	import Icon from './Icon.svelte';
@@ -31,7 +32,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={onCancel}></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-label={title}>
+<div class="dialog" role="dialog" aria-modal="true" aria-label={title} {@attach modal(onCancel)}>
 	<header>
 		<h2>{title}</h2>
 		<button class="icon-btn" onclick={onCancel} aria-label="Close"><Icon name="close" /></button>

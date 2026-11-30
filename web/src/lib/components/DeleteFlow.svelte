@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusTrap } from '#lib/focusTrap.ts';
 	// The delete confirmation (with "Don't ask again") and the Undo overlay after a deletion.
 	import { deleteFlow } from '#lib/deleteFlow.svelte.ts';
 	import { page } from '$app/state';
@@ -37,7 +38,7 @@
 
 {#if deleteFlow.pending}
 	<div class="scrim" role="presentation" onclick={() => deleteFlow.answer(false)}></div>
-	<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="del-title" aria-describedby="del-msg">
+	<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="del-title" aria-describedby="del-msg" {@attach focusTrap}>
 		<h3 id="del-title">{deleteFlow.pending.title}</h3>
 		<p id="del-msg">{deleteFlow.pending.message}</p>
 		<label class="dontask"><input type="checkbox" bind:checked={deleteFlow.dontAsk} /> Don't ask again (an Undo button shows instead)</label>

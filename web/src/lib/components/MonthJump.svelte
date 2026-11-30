@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusTrap } from '#lib/focusTrap.ts';
 	// Jump to a month: every year (newest first) as a calendar of its 12 months with photo counts;
 	// months without photos are greyed out. Opens at the month being looked at.
 	import { onMount } from 'svelte';
@@ -29,7 +30,7 @@
 </script>
 
 <div class="scrim" role="presentation" onclick={onClose}></div>
-<div class="panel" bind:this={panel} role="dialog" aria-modal="true" aria-label="Jump to month">
+<div class="panel" bind:this={panel} role="dialog" aria-modal="true" aria-label="Jump to month" {@attach focusTrap}>
 	<div class="head">
 		<h3>Jump to</h3>
 		<button class="close" onclick={onClose} aria-label="Close">Done</button>

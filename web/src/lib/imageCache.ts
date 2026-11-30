@@ -7,7 +7,9 @@ import { db, imagesDb, type ImageEntry, type ImagesSchema } from './db';
 
 /** Where image bytes were kept before (Cache Storage): deleted by the service worker. */
 export const LEGACY_IMAGE_CACHE = 'images-v1';
-export const DEFAULT_LIMIT = 2 * 1024 ** 3;
+/** Size limits offered (decimal, as sizes are shown everywhere). */
+export const CACHE_LIMIT_CHOICES = [0.5, 1, 2, 5, 10, 20].map((gb) => gb * 1e9);
+export const DEFAULT_LIMIT = 2e9;
 
 /** Thumbnails and previews are cacheable; originals and exports are not. */
 export function isCacheableImage(pathname: string) {
@@ -323,7 +325,14 @@ export async function clearImages(keepPinned: boolean) {
 }
 
 export async function getLimit(): Promise<number> {
-	return ((await (await db()).get('meta', 'cacheLimit')) as number | undefined) ?? DEFAULT_LIMIT;
+	const stored = (await (await db()).get('meta', 'cacheLimit')) as number | undefined;
+	return stored == null ? DEFAULT_LIMIT : decimalLimit(stored);
+}
+
+/** Limits were once chosen in binary units (2 GiB): the same choice in the decimal units now offered. */
+export function decimalLimit(n: number): number {
+	const gib = n / 1024 ** 3;
+	return CACHE_LIMIT_CHOICES.includes(gib * 1e9) ? gib * 1e9 : n;
 }
 
 export async function setLimit(bytes: number) {

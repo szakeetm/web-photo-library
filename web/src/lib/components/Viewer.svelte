@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusTrap } from '#lib/focusTrap.ts';
 	import { reveal } from '#lib/reveal.ts';
 	// Full-screen photo viewer: swipe/arrow navigation, swipe-down/Esc to close,
 	// pinch / double-tap / ctrl+wheel zoom, info panel, download original. Videos play over their
@@ -7,9 +8,8 @@
 	import { onMount, untrack } from 'svelte';
 	import { gestureDebug } from '#lib/gestureDebug.svelte.ts';
 	import GestureDebug from './GestureDebug.svelte';
-	import { folderHref, LOCAL_FOLDERS } from '#lib/sources.ts';
-	import { api, isPhotosRoot, originalUrl, previewUrl, thumbUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
-	import { captureLabel, isoLabel, offsetLabel, isoDateTime } from '#lib/dates.ts';
+	import { api, originalUrl, previewUrl, thumbUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
+	import { isoLabel } from '#lib/dates.ts';
 	import { app, setFavorite, setArchived, setStill, rotatePhotos, pendingTurns, deletePhotos, restoreFromTrash, deleteForever, mayChange, pendingOps, queued, reportError } from '#lib/state.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
 	import { liveNotice } from '#lib/liveNotice.svelte.ts';
@@ -17,15 +17,16 @@
 	import { deleteFlow, deleteKey } from '#lib/deleteFlow.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import Icon from './Icon.svelte';
-	import FaceAvatar from './FaceAvatar.svelte';
 	import ExportSheet from './ExportSheet.svelte';
 	import AdjustDateSheet from './AdjustDateSheet.svelte';
 	import TrimBar from './TrimBar.svelte';
 	import Editor from '#lib/editor/Editor.svelte';
 	import VideoPlayer from './VideoPlayer.svelte';
 	import LiveOverlay from './LiveOverlay.svelte';
-	import { codecLabel, contentRangeTotal, formatBytes, formatDuration } from '#lib/video.ts';
-	import MiniMap from './MiniMap.svelte';
+	import { formatBytes } from '#lib/format.ts';
+	import InfoPanel from './InfoPanel.svelte';
+	import { loadOriginal, type OriginalStatus } from '#lib/originalLoader.ts';
+	import { clampPan as clampPanTo, fitted, pinch, zoomAt as zoomAround, type View } from '#lib/zoom.ts';
 
 	let {
 		ids,
@@ -65,47 +66,6 @@
 		}, 220);
 	}
 
-	$effect(() => {
-		const el = sheetEl;
-		if (!el) return;
-		let startY = 0;
-		let startT = 0;
-		let pulling = false;
-		const onStart = (e: TouchEvent) => {
-			if (!narrow() || e.touches.length !== 1) return;
-			startY = e.touches[0].clientY;
-			startT = performance.now();
-			pulling = false;
-		};
-		const onMove = (e: TouchEvent) => {
-			if (!narrow() || e.touches.length !== 1) return;
-			const d = e.touches[0].clientY - startY;
-			// only a downward pull that starts with the content at its top moves the sheet
-			if (!pulling && (d <= 4 || el.scrollTop > 0)) return;
-			pulling = true;
-			sheetDragging = true;
-			e.preventDefault();
-			sheetY = Math.max(0, d);
-		};
-		const onEnd = () => {
-			if (!pulling) return;
-			pulling = false;
-			sheetDragging = false;
-			const v = sheetY / Math.max(1, performance.now() - startT);
-			if (sheetY > 90 || v > 0.5) closeSheet();
-			else sheetY = 0;
-		};
-		el.addEventListener('touchstart', onStart, { passive: true });
-		el.addEventListener('touchmove', onMove, { passive: false });
-		el.addEventListener('touchend', onEnd);
-		el.addEventListener('touchcancel', onEnd);
-		return () => {
-			el.removeEventListener('touchstart', onStart);
-			el.removeEventListener('touchmove', onMove);
-			el.removeEventListener('touchend', onEnd);
-			el.removeEventListener('touchcancel', onEnd);
-		};
-	});
 	let detail = $state<AssetDetail | null>(null);
 	let animating = $state(false);
 	let closing = $state(false);
@@ -193,18 +153,6 @@
 	});
 
 	const ev = $derived(asset?.ev ?? 0);
-	/** When the open photo's current edit was saved (shown in the info panel). */
-	let editedAt = $state<string | null>(null);
-	$effect(() => {
-		const current = id;
-		editedAt = null;
-		if (!infoOpen || ev === 0) return;
-		api.edits(current)
-			.then((h) => {
-				if (current === id) editedAt = h.versions.find((v) => v.version === h.current)?.createdAt ?? null;
-			})
-			.catch(() => {});
-	});
 
 	$effect(() => {
 		// The original would hide an edit: deep zoom only swaps in the original for unedited photos.
@@ -212,135 +160,22 @@
 		if (scale >= (app.local ? 1.05 : 1.6) && originalShowable && asset?.ev === 0 && !isVideo) fullRes = true;
 	});
 
-	// The original is downloaded and decoded off-screen while the zoomed preview stays up; it is only
-	// put on screen once decoded, so painting it can't stall zooming (a 48 MP photo takes a while).
+	// Zoomed in far enough: the original, decoded off-screen (originalLoader), replaces the preview.
 	/** Blob URL of the decoded original, once ready. */
 	let fullSrc = $state<string | null>(null);
-	/** fetching: the Mac is getting the original from an rclone remote (`remote`) before it can send it;
-	 *  loading: the original is coming from the Mac to this device. */
-	let fullStatus = $state<{ phase: 'fetching' | 'loading' | 'decoding'; received: number; total: number; remote?: string } | null>(null);
+	let fullStatus = $state<OriginalStatus | null>(null);
 	$effect(() => {
 		if (!fullRes) return;
-		const current = id;
-		const ctl = new AbortController();
-		let url: string | null = null;
-		let stopped = false;
-		fullStatus = { phase: 'loading', received: 0, total: 0 };
-		(async () => {
-			// on a remote source, the Mac first fetches the original (seconds to minutes): say so
-			const where = await api.originalWhere(current, ctl.signal);
-			if (where && !where.onMac && !stopped) fullStatus = { phase: 'fetching', received: 0, total: 0, remote: where.remote ?? undefined };
-			const res = await fetch(originalUrl(current), { signal: ctl.signal });
-			if (!stopped) fullStatus = { phase: 'loading', received: 0, total: Number(res.headers.get('content-length')) || 0 };
-			if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-			const total = Number(res.headers.get('content-length')) || 0;
-			const reader = res.body.getReader();
-			const chunks: Uint8Array[] = [];
-			let received = 0;
-			let shown = 0;
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				chunks.push(value);
-				received += value.length;
-				// a few updates per MB are plenty
-				if (received - shown > 256 * 1024) {
-					shown = received;
-					fullStatus = { phase: 'loading', received, total };
-				}
-			}
-			if (stopped) return;
-			url = URL.createObjectURL(new Blob(chunks as BlobPart[], { type: res.headers.get('content-type') ?? '' }));
-			fullStatus = { phase: 'decoding', received, total };
-			const img = new Image();
-			img.decoding = 'async';
-			img.src = url;
-			await img.decode();
-			if (stopped) return;
-			fullSrc = url;
-			fullStatus = null;
-		})().catch(() => {
-			if (!stopped) fullStatus = null; // keep the preview
-		});
+		const job = loadOriginal(id, (s) => (fullStatus = s), (url) => (fullSrc = url));
 		return () => {
-			stopped = true;
-			ctl.abort();
+			job.stop();
 			fullStatus = null;
 			fullSrc = null;
-			const u = url;
-			// after the <img> using it is gone
-			if (u) setTimeout(() => URL.revokeObjectURL(u), 1000);
 		};
 	});
-	const mb = (n: number) => (n / 1024 ** 2).toFixed(1);
 
-	/** The open video's file size (the original's length, read with a one-byte range request). */
-	let fileBytes = $state<number | null>(null);
-	$effect(() => {
-		const current = id;
-		fileBytes = null;
-		if (!infoOpen || !isVideo || !net.online) return;
-		const ctl = new AbortController();
-		fetch(originalUrl(current), { headers: { Range: 'bytes=0-0' }, cache: 'no-store', signal: ctl.signal })
-			.then((r) => {
-				r.body?.cancel();
-				if (!r.ok || current !== id) return;
-				fileBytes = r.status === 206 ? contentRangeTotal(r.headers.get('Content-Range')) : Number(r.headers.get('Content-Length')) || null;
-			})
-			.catch(() => {});
-		return () => ctl.abort();
-	});
 
-	/** Folders holding the open photo (a Takeout copy can sit in several), with links to them. */
-	const folderLinks = $derived(
-		(asset?.folders ?? [])
-			.map((fid) => app.folders.find((f) => f.id === fid))
-			.filter((f): f is NonNullable<typeof f> => !!f)
-			.map((f) => {
-				const top = app.folders.find((r) => r.root === f.root && r.relPath === '');
-				const source = f.root === 'uploads' ? 'Uploads' : f.root === 'library' ? LOCAL_FOLDERS : top?.name || 'Source';
-				// a Photos library is shown as one (its folders are 0…F)
-				if (isPhotosRoot(f.root)) return { id: f.id, href: folderHref(f.root, ''), name: source };
-				return { id: f.id, href: folderHref(f.root, f.relPath), name: f.relPath ? `${source}/${f.relPath}` : source };
-			})
-	);
-	const albumLinks = $derived(asset ? app.albums.filter((al) => al.assetIds.includes(asset.id)) : []);
 
-	/** Faces in the open photo (people hidden from People are left out). */
-	const faces = $derived(
-		(detail?.faces ?? []).filter((f) => f.personId == null || !app.personById.get(f.personId)?.hidden)
-	);
-
-	/** Names a face nobody was recognised in: joins an existing person with that name, or creates one. */
-	async function nameFace(faceId: number) {
-		const name = prompt('Who is this?')?.trim();
-		if (!name) return;
-		try {
-			const same = app.people.find((p) => p.name?.toLowerCase() === name.toLowerCase());
-			if (same) await api.assignFace(faceId, same.id);
-			else await api.createPerson(name, [faceId]);
-			const current = id;
-			const d = await api.asset(current);
-			if (current === id) detail = d;
-			app.reload();
-		} catch (e) {
-			alert((e as Error).message);
-		}
-	}
-
-	/** Takes a wrongly recognised person off a face: that face is never matched to them again. */
-	async function removeFaceFromPerson(faceId: number, name: string | null) {
-		if (!confirm(name ? `This isn't ${name}?` : "This isn't the same person?")) return;
-		try {
-			await api.assignFace(faceId, null);
-			const current = id;
-			const d = await api.asset(current);
-			if (current === id) detail = d;
-			app.reload();
-		} catch (e) {
-			alert((e as Error).message);
-		}
-	}
 
 	function openEditor() {
 		if (!asset || !net.online || !canEdit || isVideo) return;
@@ -492,11 +327,7 @@
 	function fittedRect(): { x: number; y: number; w: number; h: number } {
 		const a = asset;
 		if (!a) return { x: 0, y: 0, w: vw, h: vh };
-		const d = dims.get(`${a.id}/${a.ev}`) ?? { w: a.w, h: a.h };
-		const s = Math.min(vw / d.w, vh / d.h);
-		const w = d.w * s;
-		const h = d.h * s;
-		return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
+		return fitted(dims.get(`${a.id}/${a.ev}`) ?? { w: a.w, h: a.h }, vw, vh);
 	}
 
 	let stage: HTMLDivElement;
@@ -633,28 +464,17 @@
 		return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 	}
 
+	function setView(v: View) {
+		({ scale, tx, ty } = v);
+	}
 	function clampPan() {
-		const f = fittedRect();
-		const maxX = Math.max(0, (f.w * scale - vw) / 2);
-		const maxY = Math.max(0, (f.h * scale - vh) / 2);
-		tx = Math.max(-maxX, Math.min(maxX, tx));
-		ty = Math.max(-maxY, Math.min(maxY, ty));
+		setView(clampPanTo({ scale, tx, ty }, fittedRect(), vw, vh));
 	}
 
 	/** Zoom to `next` keeping the screen point (px, py) fixed. */
 	function zoomAt(next: number, px: number, py: number) {
 		if (isVideo) return;
-		next = Math.max(1, Math.min(6, next));
-		const ox = px - vw / 2;
-		const oy = py - vh / 2;
-		tx = ox - ((ox - tx) * next) / scale;
-		ty = oy - ((oy - ty) * next) / scale;
-		scale = next;
-		if (scale === 1) {
-			tx = 0;
-			ty = 0;
-		}
-		clampPan();
+		setView(zoomAround({ scale, tx, ty }, next, px, py, fittedRect(), vw, vh));
 	}
 
 	function onPointerDown(e: PointerEvent) {
@@ -701,14 +521,7 @@
 		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 		if (holding && livePlaying) return; // holding plays; it never pages or closes
 		if (axis === 'pinch' && pointers.size === 2) {
-			const c = center();
-			const next = Math.max(1, Math.min(6, (start.scale * dist()) / start.dist));
-			const ox = start.cx - vw / 2;
-			const oy = start.cy - vh / 2;
-			tx = ox - ((ox - start.tx) * next) / start.scale + (c.x - start.cx);
-			ty = oy - ((oy - start.ty) * next) / start.scale + (c.y - start.cy);
-			scale = next;
-			clampPan();
+			setView(pinch(start, center(), dist(), fittedRect(), vw, vh));
 			return;
 		}
 		const mx = e.clientX - start.x;
@@ -851,10 +664,6 @@
 			.filter((s): s is { o: number; id: string } => !!s.id)
 	);
 
-	const fmtExposure = (s: number | null) => (s == null ? '' : s >= 1 ? `${s}s` : `1/${Math.round(1 / s)}s`);
-	const camera = $derived(
-		detail ? [detail.asset.cameraMake, detail.asset.cameraModel].filter(Boolean).join(' ').trim() : ''
-	);
 </script>
 
 <div
@@ -865,6 +674,7 @@
 	role="dialog"
 	aria-modal="true"
 	aria-label="Photo viewer"
+	{@attach focusTrap}
 >
 	<div class="backdrop" style="opacity: {closing ? 0 : 1 - dismissProgress}"></div>
 
@@ -1037,7 +847,7 @@
 			{:else if fullStatus.phase === 'decoding'}
 				Full resolution · decoding…
 			{:else if fullStatus.total}
-				Full resolution · {mb(fullStatus.received)} of {mb(fullStatus.total)} MB
+				Full resolution · {formatBytes(fullStatus.received)} of {formatBytes(fullStatus.total)}
 			{:else}
 				Loading full resolution…
 			{/if}
@@ -1083,180 +893,17 @@
 	{/if}
 
 	{#if infoOpen && asset}
-		<aside
-			class="info"
-			class:dragging={sheetDragging}
-			bind:this={sheetEl}
-			style:transform={sheetY ? `translateY(${sheetY}px)` : undefined}
-		>
-			<div class="grabber" aria-hidden="true"></div>
-			<button class="icon-btn info-close" onclick={closeSheet} aria-label="Close info" title="Close (Esc)"
-				><Icon name="close" /></button>
-			<h3>{asset.name}</h3>
-			<dl>
-				<dt>Taken</dt>
-				<dd>
-					{captureLabel(asset.t, asset.tz)}
-					<span class="muted">{offsetLabel(asset.tz)}{detail && !asset.md ? ` · from ${detail.asset.dateSource}` : ''}</span>
-					{#if asset.md}
-						<div class="muted">
-							Date adjusted{detail?.asset.fileTakenAt
-								? ` · originally ${captureLabel(detail.asset.fileTakenAt, detail.asset.fileTzOffset ?? null)}`
-								: ''}
-						</div>
-					{/if}
-					{#if net.online && !trash}
-						<button class="link adjust" onclick={() => (adjustingDate = true)}>Adjust…</button>
-					{/if}
-				</dd>
-				{#if camera}
-					<dt>Camera</dt>
-					<dd>
-						{camera}
-						{#if detail?.asset.lens}<div class="muted">{detail.asset.lens}</div>{/if}
-						<div class="muted">
-							{[
-								detail?.asset.aperture ? `ƒ/${detail.asset.aperture}` : '',
-								fmtExposure(detail?.asset.shutter ?? null),
-								detail?.asset.iso ? `ISO ${detail.asset.iso}` : '',
-								detail?.asset.focal ? `${Math.round(detail.asset.focal)} mm` : ''
-							]
-								.filter(Boolean)
-								.join(' · ')}
-						</div>
-					</dd>
-				{/if}
-				{#if asset.dur != null}
-					<dt>Duration</dt>
-					<dd>
-						{formatDuration(asset.tr ? asset.tr[1] - asset.tr[0] : asset.dur)}
-						{#if asset.tr}<span class="muted">· trimmed from {formatDuration(asset.dur)}</span>{/if}
-					</dd>
-					<dt>Resolution</dt>
-					<dd>{asset.w} × {asset.h}</dd>
-					{#if detail?.asset.videoCodec}
-						<dt>Codec</dt>
-						<dd>{codecLabel(detail.asset.videoCodec)}</dd>
-					{/if}
-					{#if fileBytes != null}
-						<dt>File size</dt>
-						<dd class="muted">{formatBytes(fileBytes)}</dd>
-					{/if}
-				{:else}
-					<dt>Size</dt>
-					<dd>{asset.w} × {asset.h} <span class="muted">({((asset.w * asset.h) / 1e6).toFixed(1)} MP)</span></dd>
-					{#if detail?.size != null}
-						<dt>File size</dt>
-						<dd>
-							<span class="muted"
-								>{formatBytes(detail.size)}{#if detail.motionSize != null}{#if asset.st}&nbsp;photo · Live Photo movie ({formatBytes(
-											detail.motionSize
-										)}) left out{:else}&nbsp;photo + {formatBytes(detail.motionSize)}&nbsp;Live Photo movie{/if}{/if}</span
-							>
-							{#if detail.motionSize != null && (asset.live || asset.st) && net.online}
-								<button class="link adjust" onclick={toggleStill}
-									title={asset.st
-										? 'Show and export it as a Live Photo again'
-										: 'Show and export it as a still photo, without the movie. The original files are not changed.'}
-									>{asset.st ? 'Make Live again' : 'Keep as still'}</button
-								>
-							{/if}
-						</dd>
-					{/if}
-				{/if}
-				{#if asset.ev > 0}
-					<dt>Edited</dt>
-					<dd>
-						Yes
-						{#if editedAt}<span class="muted"
-								>· {isoDateTime(editedAt)}</span
-							>{/if}
-					</dd>
-				{/if}
-				{#if faces.length}
-					<dt>People</dt>
-					<dd class="faces">
-						{#each faces as f (f.id)}
-							{@const p = f.personId != null ? app.personById.get(f.personId) : undefined}
-							{#if p}
-								<div class="face-wrap">
-									<a class="face" href="/people/{p.id}" title="All photos of {p.name ?? 'this person'}">
-										<FaceAvatar faceId={f.id} size={56} />
-										<span class:unnamed={!p.name}>{p.name ?? 'Unnamed'}</span>
-									</a>
-									<button
-										class="face-remove"
-										disabled={!net.online}
-										onclick={() => removeFaceFromPerson(f.id, p.name)}
-										title={p.name ? `Not ${p.name}` : 'Not this person'}
-										aria-label={p.name ? `Not ${p.name}` : 'Not this person'}><Icon name="close" size={12} /></button
-									>
-								</div>
-							{:else}
-								<button class="face" disabled={!net.online} onclick={() => nameFace(f.id)} title="Name this person">
-									<FaceAvatar faceId={f.id} size={56} />
-									<span class="unnamed">Add Name</span>
-								</button>
-							{/if}
-						{/each}
-					</dd>
-				{:else if asset.pp?.length}
-					<dt>People</dt>
-					<dd class="people">
-						{#each asset.pp as pid (pid)}
-							{@const p = app.personById.get(pid)}
-							{#if p}<a href="/people/{pid}">{p.name ?? 'Unnamed person'}</a>{/if}
-						{/each}
-					</dd>
-				{/if}
-				{#if detail?.asset.description}
-					<dt>Description</dt>
-					<dd>{detail.asset.description}</dd>
-				{/if}
-				{#if albumLinks.length}
-					<dt>{albumLinks.length > 1 ? 'Albums' : 'Album'}</dt>
-					<dd class="links">
-						{#each albumLinks as al (al.id)}<a href="/albums/{al.id}">{al.title}</a>{/each}
-					</dd>
-				{/if}
-				{#if folderLinks.length}
-					<dt>{folderLinks.length > 1 ? 'Folders' : 'Folder'}</dt>
-					<dd class="links">
-						{#each folderLinks as f (f.id)}<a href={f.href}>{f.name}</a>{/each}
-					</dd>
-				{/if}
-				{#if detail}
-					<dt>{detail.files.length > 1 ? 'Files' : 'File'}</dt>
-					{#each detail.files as f (f)}
-						<dd class="file">{f}</dd>
-					{/each}
-				{/if}
-			</dl>
-			{#if detail?.text}
-				<details class="text">
-					<summary>Text in photo</summary>
-					<pre>{detail.text}</pre>
-					<button class="link adjust" onclick={() => navigator.clipboard?.writeText(detail?.text ?? '')}>Copy</button>
-				</details>
-			{/if}
-			{#if detail?.asset.lat != null && detail?.asset.lon != null}
-				<!-- where it was taken, last: the place, a small map, and the Places map or Google Maps for more -->
-				<div class="where">
-					<dl>
-						<dt>Location</dt>
-						<dd>
-							{#if detail.place}
-								<a href="/places/{detail.place.id}">{detail.place.name}</a>
-								<span class="muted">{[detail.place.region, detail.place.country].filter((x) => x && x !== detail?.place?.name).join(', ')}</span>
-								<br />
-							{/if}
-							<span class="muted">{detail.asset.lat.toFixed(5)}, {detail.asset.lon.toFixed(5)}</span>
-						</dd>
-					</dl>
-					<MiniMap lat={detail.asset.lat} lon={detail.asset.lon} />
-				</div>
-			{/if}
-		</aside>
+		<InfoPanel
+			{asset}
+			bind:detail
+			{trash}
+			bind:sheetY
+			bind:sheetDragging
+			bind:sheetEl
+			onClose={closeSheet}
+			onAdjustDate={() => (adjustingDate = true)}
+			onToggleStill={toggleStill}
+		/>
 	{/if}
 	{#if gestureDebug.enabled}<GestureDebug snapshot={debugState} />{/if}
 </div>
@@ -1480,181 +1127,5 @@
 		.viewer.info-open .next {
 			right: 356px;
 		}
-	}
-	.info {
-		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: 0;
-		max-height: 55dvh;
-		overflow: auto;
-		background: var(--bg-elevated);
-		border-radius: 14px 14px 0 0;
-		padding: 16px 18px calc(16px + env(safe-area-inset-bottom));
-		box-shadow: 0 -4px 30px rgba(0, 0, 0, 0.2);
-		-webkit-user-select: text;
-		user-select: text;
-		transition: transform 0.22s ease-out;
-		animation: sheet-up 0.25s ease-out;
-		overscroll-behavior: contain;
-	}
-	.info.dragging {
-		transition: none;
-	}
-	.grabber {
-		width: 36px;
-		height: 5px;
-		border-radius: 3px;
-		background: var(--separator);
-		margin: -8px auto 10px;
-	}
-	@keyframes sheet-up {
-		from {
-			transform: translateY(100%);
-		}
-	}
-	@media (min-width: 768px) {
-		.grabber {
-			display: none;
-		}
-		.info {
-			animation: none;
-			left: auto;
-			top: 0;
-			width: 340px;
-			max-height: none;
-			border-radius: 0;
-			padding-top: calc(env(safe-area-inset-top) + 64px);
-		}
-		.info-close {
-			top: calc(env(safe-area-inset-top) + 56px);
-		}
-	}
-	.info-close {
-		position: absolute;
-		top: 10px;
-		right: 10px;
-	}
-	.faces {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 10px 12px;
-		margin-top: 4px;
-	}
-	.face {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 3px;
-		width: 64px;
-		border: none;
-		background: none;
-		padding: 0;
-		font: inherit;
-		font-size: 12px;
-		color: var(--fg);
-		cursor: pointer;
-		text-align: center;
-	}
-	.face-wrap {
-		position: relative;
-	}
-	.face-remove {
-		position: absolute;
-		top: -4px;
-		right: -2px;
-		width: 22px;
-		height: 22px;
-		display: grid;
-		place-items: center;
-		padding: 0;
-		border-radius: 50%;
-		border: 1px solid var(--separator);
-		background: var(--bg);
-		color: var(--fg);
-		cursor: pointer;
-		opacity: 0.85;
-	}
-	.face-remove:hover:not(:disabled) {
-		opacity: 1;
-		color: var(--danger);
-	}
-	.face-remove:disabled {
-		opacity: 0.4;
-		cursor: default;
-	}
-	.face span {
-		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.face .unnamed {
-		color: var(--accent);
-	}
-	.links {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		word-break: break-word;
-	}
-	.people {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px 12px;
-	}
-	.info h3 {
-		margin: 0 40px 12px 0;
-		font-size: 16px;
-		word-break: break-all;
-	}
-	dl {
-		margin: 0;
-		font-size: 14px;
-	}
-	dt {
-		font-size: 12px;
-		color: var(--fg-secondary);
-		margin-top: 12px;
-	}
-	dd {
-		margin: 2px 0 0;
-	}
-	dd .muted {
-		font-size: 13px;
-	}
-	.file {
-		font-size: 12px;
-		word-break: break-all;
-		color: var(--fg-secondary);
-	}
-	.link.adjust {
-		border: none;
-		background: none;
-		padding: 2px 0;
-		color: var(--accent);
-		cursor: pointer;
-		font: inherit;
-	}
-	.text {
-		margin: 10px 0 0;
-		font-size: 14px;
-	}
-	.text summary {
-		cursor: pointer;
-		color: var(--text-secondary, gray);
-	}
-	.text pre {
-		white-space: pre-wrap;
-		font: inherit;
-		margin: 6px 0;
-		max-height: 200px;
-		overflow: auto;
-		user-select: text;
-	}
-	.where {
-		margin-top: 14px;
-		padding-top: 12px;
-		border-top: 0.5px solid var(--separator);
 	}
 </style>
