@@ -372,6 +372,10 @@ public final class AppDatabase: Sendable {
             // "is a scan waiting?" is asked often; the job history only grows
             try db.execute(sql: "CREATE INDEX job_state ON job(state) WHERE state IN ('queued', 'running')")
         }
+        m.registerMigration("v27-sidecar-mtime") { db in
+            // filled in by the next Detect changes, without re-reading anything
+            try db.execute(sql: "ALTER TABLE file ADD COLUMN sidecarMtime DOUBLE")
+        }
         return m
     }
 }

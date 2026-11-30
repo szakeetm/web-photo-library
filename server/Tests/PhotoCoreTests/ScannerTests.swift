@@ -184,6 +184,68 @@ import GRDB
         #expect(a.lat == 48.85 && a.placeVersion == 0)
     }
 
+    /// A Takeout sidecar added or edited later is read by Detect changes, without re-reading other files.
+    @Test func editedSidecarIsReadAgain() throws {
+        let root = threeImages()
+        let (db, s) = try make(root)
+        _ = try scan(s)
+        let id = try FileHasher.sha256(url: root.appendingPathComponent("a.jpg"))
+        let desc = { try db.writer.read { try String.fetchOne($0, sql: "SELECT description FROM asset WHERE id = ?", arguments: [id]) } }
+        // added
+        try Data(#"{"description":"first"}"#.utf8).write(to: root.appendingPathComponent("a.jpg.json"))
+        var r = try scan(s)
+        #expect(try desc() == "first")
+        #expect(r.updated == 1 && r.unchanged == 2)
+        // edited
+        try Data(#"{"description":"second"}"#.utf8).write(to: root.appendingPathComponent("a.jpg.json"))
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
+                                              ofItemAtPath: root.appendingPathComponent("a.jpg.json").path)
+        r = try scan(s)
+        #expect(try desc() == "second")
+        // nothing changed: nothing read
+        r = try scan(s)
+        #expect(r.updated == 0 && r.unchanged == 3)
+    }
+
+    /// Rows from before sidecar times were kept get theirs noted without reading the file again.
+    @Test func sidecarTimesAreNotedOnce() throws {
+        let root = threeImages()
+        let (db, s) = try make(root)
+        _ = try scan(s)
+        try db.writer.write { try $0.execute(sql: "UPDATE file SET sidecarMtime = NULL") }
+        let r = try scan(s)
+        #expect(r.updated == 0 && r.unchanged == 3)
+        #expect(try db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM file WHERE sidecarMtime IS NOT NULL") } == 1)
+    }
+
+    /// The same photo in two places: re-reading the copy that knows less (only its file date, no
+    /// location) keeps what the other said; with a single copy the file has the last word.
+    @Test func aCopyThatKnowsLessDoesntOverwrite() throws {
+        let root = Fixtures.tempDir()
+        Fixtures.writeJPEG(to: root.appendingPathComponent("A/x.jpg"))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("B"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: root.appendingPathComponent("A/x.jpg"), to: root.appendingPathComponent("B/x.jpg"))
+        let (db, s) = try make(root)
+        _ = try scan(s)
+        let id = try FileHasher.sha256(url: root.appendingPathComponent("A/x.jpg"))
+        let photosDate = Date(timeIntervalSince1970: 1_500_000_000)
+        try db.writer.write {
+            try $0.execute(sql: """
+                UPDATE asset SET fileTakenAt = ?, takenAt = ?, fileDateSource = 'photos', dateSource = 'photos',
+                       lat = 46.2, lon = 6.1, locationSource = 'photos' WHERE id = ?
+                """, arguments: [photosDate, photosDate, id])
+        }
+        _ = try s.reindex(progress: { _, _ in }, isCancelled: { false })
+        var a = try #require(try db.writer.read { try Asset.fetchOne($0, key: id) })
+        #expect(a.takenAt == photosDate && a.fileDateSource == "photos" && a.lat == 46.2)
+        // one copy left: it's what the file says
+        try FileManager.default.removeItem(at: root.appendingPathComponent("B/x.jpg"))
+        _ = try scan(s)
+        _ = try s.reindex(progress: { _, _ in }, isCancelled: { false })
+        a = try #require(try db.writer.read { try Asset.fetchOne($0, key: id) })
+        #expect(a.fileDateSource == "file" && a.lat == nil)
+    }
+
     @Test func corruptFileSkipped() throws {
         let root = threeImages()
         try Data("garbage".utf8).write(to: root.appendingPathComponent("bad.jpg"))

@@ -90,6 +90,8 @@ public struct FileRow: Codable, Sendable, Equatable, FetchableRecord, MutablePer
     public var root: String = Roots.library
     /// The original name when the file is stored under another (an Apple Photos library's UUID names).
     public var name: String? = nil
+    /// The sidecar's modification time when it was last read: an edited sidecar is read again by Detect changes.
+    public var sidecarMtime: Double? = nil
 
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }

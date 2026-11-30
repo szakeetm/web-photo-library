@@ -129,8 +129,8 @@ public final class LibraryScanner: @unchecked Sendable {
             progress(i, total)
             let old = existing[c.relPath]
             if let old, old.size == c.size, old.mtime == c.mtime {
-                if (probeVersions[old.assetId] ?? Asset.currentProbeVersion) < Asset.currentProbeVersion,
-                   reprobed.insert(old.assetId).inserted {
+                let stale = (probeVersions[old.assetId] ?? Asset.currentProbeVersion) < Asset.currentProbeVersion
+                if stale || sidecarChanged(old, c, dirEntries: &dirEntries), reprobed.insert(old.assetId).inserted {
                     if try refreshMetadata(old, url: c.url, mtime: c.mtime, dirEntries: &dirEntries) {
                         report.updated += 1
                     } else {
@@ -173,6 +173,7 @@ public final class LibraryScanner: @unchecked Sendable {
         }
         progress(total, total)
 
+        try saveSidecarNotes()
         if !batch { try pruneEmptyFolders(keeping: Set(dirs).union(failedDirs)) }
         return report
     }
@@ -236,11 +237,13 @@ public final class LibraryScanner: @unchecked Sendable {
             if var row = current {
                 let previous = row.assetId
                 row.assetId = id; row.size = c.size; row.mtime = c.mtime; row.sidecarRelPath = sidecarRel; row.folderId = folderId
+                row.sidecarMtime = sidecarRel.flatMap(self.sidecarMtime)
                 try row.update(d)
                 if previous != id { try self.relink(d, from: previous, to: id) }
             } else {
                 var row = FileRow(id: nil, assetId: id, relPath: c.relPath, folderId: folderId, size: c.size,
-                                  mtime: c.mtime, sidecarRelPath: sidecarRel, root: self.rootName)
+                                  mtime: c.mtime, sidecarRelPath: sidecarRel, root: self.rootName,
+                                  sidecarMtime: sidecarRel.flatMap(self.sidecarMtime))
                 try row.insert(d)
             }
             try ChangeLog.record(d, entity: "asset", id: id, op: "upsert")
@@ -321,6 +324,7 @@ public final class LibraryScanner: @unchecked Sendable {
         try db.writer.write { d in
             var r = row
             r.sidecarRelPath = sidecarRel
+            r.sidecarMtime = sidecarRel.flatMap(self.sidecarMtime)
             try r.update(d)
             try self.applyMetadata(d, id: row.assetId, probe: probe, meta: meta)
             try ChangeLog.record(d, entity: "asset", id: row.assetId, op: "upsert")
@@ -435,6 +439,40 @@ public final class LibraryScanner: @unchecked Sendable {
         }
     }
 
+    // MARK: Sidecars changed on their own
+
+    /// Sidecar times seen for the first time (rows from before they were recorded), saved together.
+    private var sidecarNotes: [(rowId: Int64, mtime: Double)] = []
+
+    func sidecarMtime(_ rel: String) -> Double? {
+        ((try? FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(rel).path))?[.modificationDate] as? Date)?
+            .timeIntervalSince1970
+    }
+
+    /// For a file that is itself unchanged: whether its Takeout sidecar was added, removed or edited
+    /// since it was read (then its metadata is read again). Only for folders walked here: a remote
+    /// source's or Photos library's metadata comes with its own listing.
+    func sidecarChanged(_ old: FileRow, _ c: Candidate, dirEntries: inout [String: Set<String>]) -> Bool {
+        guard listing == nil else { return false }
+        let rel = sidecarPath(for: c, dirRel: parentRel(c.relPath), cache: &dirEntries)
+        if rel != old.sidecarRelPath { return true }
+        guard let rel, let mtime = sidecarMtime(rel) else { return false }
+        guard let seen = old.sidecarMtime else {
+            if let id = old.id { sidecarNotes.append((id, mtime)) }   // just noted: read with the file before
+            return false
+        }
+        return abs(seen - mtime) > 0.001
+    }
+
+    func saveSidecarNotes() throws {
+        guard !sidecarNotes.isEmpty else { return }
+        let notes = sidecarNotes
+        sidecarNotes = []
+        try db.writer.write { d in
+            for n in notes { try d.execute(sql: "UPDATE file SET sidecarMtime = ? WHERE id = ?", arguments: [n.mtime, n.rowId]) }
+        }
+    }
+
     func sidecarPath(for c: Candidate, dirRel: String, cache: inout [String: Set<String>]) -> String? {
         if cache[dirRel] == nil {
             let dirURL = dirRel.isEmpty ? root : root.appendingPathComponent(dirRel)
@@ -485,17 +523,40 @@ public final class LibraryScanner: @unchecked Sendable {
             a.videoError = nil
         }
         a.probeVersion = Asset.currentProbeVersion
-        a.fileTakenAt = meta.takenAt; a.fileTzOffset = meta.tzOffset; a.fileDateSource = meta.dateSource
-        a.takenAt = meta.takenAt; a.tzOffset = meta.tzOffset; a.dateSource = meta.dateSource
-        try MetadataService.applyOverride(d, to: &a)
-        // A new location is named again (PlaceService only looks at photos with an older placeVersion).
-        if a.lat != meta.lat || a.lon != meta.lon { a.placeVersion = 0 }
-        a.lat = meta.lat; a.lon = meta.lon; a.locationSource = meta.locationSource
+        // The same photo can be in several places (a folder and a Photos library, Takeout's album copies):
+        // a copy that knows less (only the file's own date, no location) doesn't replace what another
+        // copy said. A photo with one file follows that file, whatever it says now.
+        let copies = try FileRow.filter(Column("assetId") == id).fetchCount(d)
+        let keepDate = copies > 1 && Self.dateRank(meta.dateSource) < Self.dateRank(a.fileDateSource)
+        if !keepDate {
+            a.fileTakenAt = meta.takenAt; a.fileTzOffset = meta.tzOffset; a.fileDateSource = meta.dateSource
+            a.takenAt = meta.takenAt; a.tzOffset = meta.tzOffset; a.dateSource = meta.dateSource
+            try MetadataService.applyOverride(d, to: &a)
+        }
+        let keepPlace = copies > 1 && a.lat != nil && (meta.lat == nil || a.locationSource == "photos")
+        if !keepPlace {
+            // A new location is named again (PlaceService only looks at photos with an older placeVersion).
+            if a.lat != meta.lat || a.lon != meta.lon { a.placeVersion = 0 }
+            a.lat = meta.lat; a.lon = meta.lon; a.locationSource = meta.locationSource
+        }
         if !a.favoriteUserSet, let f = meta.favorited { a.favorite = f }
         // A Takeout export lists a photo in several folders, not all of whose sidecars say "archived": any one archives it.
         if !a.archivedUserSet, meta.archived == true { a.archived = true }
-        if a.description == nil { a.description = meta.description }
+        // descriptions only come from sidecars (they can't be edited here): an edited one replaces the
+        // old, a copy without one keeps it
+        if let text = meta.description { a.description = text }
         try a.update(d)
+    }
+
+    /// How much a date source knows: Apple Photos' (a date adjusted there) over a Takeout sidecar's
+    /// over the camera's over the file's own (the day it was copied).
+    static func dateRank(_ source: String?) -> Int {
+        switch source {
+        case "photos": 3
+        case "sidecar": 2
+        case "exif": 1
+        default: 0
+        }
     }
 
     /// Content changed at the same path: carry user data from the old asset to the new one.

@@ -45,8 +45,11 @@ Safari tab), with Local mode off; the phone editor shot is older (the Simulator 
   press. Originals that browsers handle (H.264/HEVC up to 1080p) stream as-is, others get an HEVC
   preview made on demand with ffmpeg (or in bulk from Settings, Videos).
 - **Google Takeout aware.** Dates, locations, descriptions and favourites come from Takeout JSON
-  sidecars (with all their naming quirks), then EXIF, then the file date. Duplicate copies that
-  Takeout scatters across album folders are recognised by content hash and shown once.
+  sidecars (with all their naming quirks), then EXIF, then the file date; a sidecar added or edited
+  later is read by the next scan. Duplicate copies that Takeout scatters across album folders are
+  recognised by content hash and shown once. When one photo is in several places, the copy that knows
+  more wins: an Apple Photos date over a sidecar's over the camera's over the file's, and a location
+  over none.
 - **Fast.** HEIC thumbnails and previews via the Mac's hardware HEVC codec, one decode per photo,
   8 parallel workers (~16 s for 550 photos on an M-series Mac). BlurHash placeholders while loading.
 - **Photos-like UI.** Month-grouped timeline (local time where each photo was taken), pinch or

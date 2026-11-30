@@ -30,7 +30,9 @@ extension LibraryScanner {
             try tick(i)
             let old = existing[v.relPath]
             let oldUnchanged = old.map { $0.size == v.size && $0.mtime == v.mtime } ?? false
+            // current: probed by this scanner version, and its sidecar not edited since
             let oldCurrent = old.map { (probeVersions[$0.assetId] ?? 0) >= Asset.currentProbeVersion } ?? false
+                && !(oldUnchanged && sidecarChanged(old!, v, dirEntries: &dirEntries))
 
             if let m = motionAt[v.relPath], m.size == v.size, m.mtime == v.mtime, try isPresentPhoto(m.assetId) {
                 continue   // unchanged motion clip: no probing
