@@ -141,15 +141,23 @@ public struct Rclone: Sendable {
     }
 
     /// Folders directly inside `path`, sorted.
+    /// Whether rclone reads `path` from this Mac's disk: no "remote:" prefix, or an on-the-fly
+    /// ":backend:" remote (which may be `:local:`).
+    public static func isLocalPath(_ path: String) -> Bool {
+        if path.hasPrefix(":") { return true }
+        guard let colon = path.firstIndex(of: ":") else { return true }
+        return path[..<colon].contains("/")
+    }
+
     public func folders(_ path: String) throws -> [String] {
-        let out = try run(["lsf", "--dirs-only", "--max-depth", "1"] + Self.netFlags + [path])
+        let out = try run(["lsf", "--dirs-only", "--max-depth", "1"] + Self.netFlags + ["--", path])
         return String(decoding: out, as: UTF8.self).split(separator: "\n")
             .map { $0.hasSuffix("/") ? String($0.dropLast()) : String($0) }
             .filter { !$0.isEmpty }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    public func makeFolder(_ path: String) throws { try run(["mkdir"] + Self.netFlags + [path]) }
+    public func makeFolder(_ path: String) throws { try run(["mkdir"] + Self.netFlags + ["--", path]) }
 
     public struct Entry: Decodable, Sendable {
         public let Path: String
@@ -160,7 +168,7 @@ public struct Rclone: Sendable {
     /// The file or folder at `path`; nil when there is none.
     public func stat(_ path: String) throws -> Entry? {
         do {
-            return try JSONDecoder().decode(Entry.self, from: try run(["lsjson", "--stat"] + Self.netFlags + [path]))
+            return try JSONDecoder().decode(Entry.self, from: try run(["lsjson", "--stat"] + Self.netFlags + ["--", path]))
         } catch RcloneError.notFound { return nil }
     }
 
@@ -247,12 +255,16 @@ public struct Rclone: Sendable {
         try run(["copyto"] + (quick ? Self.quickNetFlags : Self.netFlags) + [from, to])
     }
 
+    /// Hidden files and folders are left out (.DS_Store, partial uploads…), except the uploads folder's
+    /// Trash: a photo in the Trash can still be put back, so a backup must keep it.
+    static let hiddenFilters = ["--filter", "+ /\(UploadTrash.dirName)/**", "--filter", "- .*", "--filter", "- .*/**"]
+
     /// Files in `from` missing or different in `to` (never deletes anything); `copied` hears each file
-    /// copied. Hidden files and folders are skipped. Returns how many were copied.
+    /// copied. Hidden files and folders are skipped (but for the Trash, `hiddenFilters`). Returns how many were copied.
     @discardableResult
     public func copyFolder(_ from: String, to: String, transfers: Int = 8, copied: (@Sendable (String) -> Void)? = nil) throws -> Int {
         let count = LockedBox(0)
-        try run(["copy", "-v", "--transfers", String(transfers), "--exclude", ".*", "--exclude", ".*/**", "--stats", "0"]
+        try run(["copy", "-v", "--transfers", String(transfers)] + Self.hiddenFilters + ["--stats", "0"]
                 + Self.netFlags + [from, to]) { line in
             // "2026/11/26 13:01:02 INFO  : phone-uploads/a.jpg: Copied (new)"
             guard line.contains(": Copied ("), let r = line.range(of: "INFO  : ") else { return }
@@ -265,13 +277,13 @@ public struct Rclone: Sendable {
     }
 
     /// Makes `to` the same as `from`: copies what's missing or different and deletes what isn't in
-    /// `from` any more (hidden files and folders are left out on both sides). Returns how many files
+    /// `from` any more (hidden files and folders are left out on both sides, but for the Trash). Returns how many files
     /// were copied and deleted.
     @discardableResult
     public func syncFolder(_ from: String, to: String, transfers: Int = 8,
                            copied: (@Sendable (String) -> Void)? = nil) throws -> (copied: Int, deleted: Int) {
         let n = LockedBox((0, 0))
-        try run(["sync", "-v", "--transfers", String(transfers), "--exclude", ".*", "--exclude", ".*/**", "--stats", "0"]
+        try run(["sync", "-v", "--transfers", String(transfers)] + Self.hiddenFilters + ["--stats", "0"]
                 + Self.netFlags + [from, to]) { line in
             guard let r = line.range(of: "INFO  : ") else { return }
             let rest = line[r.upperBound...]

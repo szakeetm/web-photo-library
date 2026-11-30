@@ -322,6 +322,7 @@ struct APIRoutes {
         }
 
         api.get("fs/list") { req, _ in
+            guard LocalClient.mayBrowse(req, settings: services.settings) else { return errorResponse(.forbidden, LocalClient.browseRefusal) }
             let path = req.uri.queryParameters.get("path") ?? FileManager.default.homeDirectoryForCurrentUser.path
             do { return try json(try DirectoryBrowser.list(path)) } catch {
                 return errorResponse(.badRequest, "Cannot list \(path)")

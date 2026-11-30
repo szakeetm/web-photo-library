@@ -1,12 +1,24 @@
 import Foundation
 import Hummingbird
 import HTTPTypes
+import PhotoCore
 
 /// Whether a request comes from a browser on this Mac. The server listens on 127.0.0.1 only, so a
 /// request without X-Forwarded-For was made on this Mac; one proxied by Tailscale is local when it
 /// was sent from one of this Mac's own addresses. Only used to adapt the app (local mode, Reveal in
-/// Finder), never to grant access.
+/// Finder) and to decide who may browse the Mac's folders (`mayBrowse`).
 enum LocalClient {
+    /// Browsing the Mac's disk (folder pickers) is for a browser on this Mac, or for any device once an
+    /// owner login is set (OwnerMiddleware has then checked the request's Tailscale identity). Without an
+    /// owner every device in the tailnet, shared ones included, gets in, and the server can read the whole disk.
+    static func mayBrowse(_ request: Request, settings: SettingsStore) -> Bool {
+        if isLocal(request) { return true }
+        let owner = (try? settings.get(.ownerLogin)).flatMap { $0 } ?? ""
+        return !owner.isEmpty
+    }
+
+    static let browseRefusal = "Browsing the Mac's folders from another device needs your Tailscale login set under Settings → Server → Access & map."
+
     static func isLocal(_ request: Request) -> Bool {
         guard let forwarded = request.headers[HTTPField.Name("X-Forwarded-For")!] else { return true }
         let first = forwarded.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
@@ -29,7 +41,7 @@ enum LocalClient {
                     var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                     let len = socklen_t(sa.pointee.sa_family == UInt8(AF_INET) ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size)
                     if getnameinfo(sa, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                        let s = String(cString: host).split(separator: "%").first.map(String.init) ?? ""
+                        let s = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self).split(separator: "%").first.map(String.init) ?? ""
                         out.insert(s.lowercased())
                     }
                 }

@@ -10,6 +10,7 @@ public let apiVersion = 8
 
 public func buildApplication(services: Services, webRoot: URL?, port: Int) -> some ApplicationProtocol {
     let router = Router()
+    router.middlewares.add(RequestGuardMiddleware())
     router.middlewares.add(VersionMiddleware())
     router.middlewares.add(OwnerMiddleware(settings: services.settings))
     APIRoutes(services: services, webRoot: webRoot).register(on: router)

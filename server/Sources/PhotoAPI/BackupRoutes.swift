@@ -130,6 +130,10 @@ extension APIRoutes {
         }
         api.get("rclone/folders") { req, _ in
             guard let path = req.uri.queryParameters.get("path"), !path.isEmpty else { throw HTTPError(.badRequest) }
+            // A path without "remote:" is on this Mac's disk.
+            if Rclone.isLocalPath(path), !LocalClient.mayBrowse(req, settings: services.settings) {
+                return errorResponse(.forbidden, LocalClient.browseRefusal)
+            }
             return try await rcloneCall { Folders(path: path, folders: try rclone().folders(path)) }
         }
         api.post("rclone/folders") { req, ctx in

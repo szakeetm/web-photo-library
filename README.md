@@ -219,7 +219,14 @@ tailscale serve --bg 8787
 ```
 
 Then open `https://<your-mac>.<your-tailnet>.ts.net` on the phone and use Share → **Add to Home
-Screen**. Optionally set your Tailscale login under Settings → Server → Access & map so only you get in.
+Screen**. Set your Tailscale login under Settings → Server → Access & map so only you get in:
+until then every device in the tailnet (shared ones included) has full access, except browsing the
+Mac's folders, which then only works in a browser on the Mac.
+
+Whatever the login setting, the server only answers to its own names (`localhost`, `127.0.0.1`,
+`*.ts.net`; add more with `PHOTOSERVER_ALLOWED_HOSTS=photos.example.org`), and a request that changes
+something must come from the app's own page: another website can't use your browser's Tailscale
+identity to reach it.
 
 ## Develop
 

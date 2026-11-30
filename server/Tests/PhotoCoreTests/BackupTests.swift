@@ -102,6 +102,26 @@ struct BackupTests {
         #expect(try !e.service.inspect(Fixtures.tempDir().path).canRestore)
     }
 
+    /// A photo in the uploads Trash can still be put back, so it's backed up and restored like the rest.
+    @Test func theUploadsTrashIsBackedUpAndRestored() throws {
+        let e = try env()
+        try e.settings.set(.backupDestination, e.remote)
+        try e.service.backup()
+        // one.jpg goes to the Trash after the first backup
+        let trashed = e.uploads.appendingPathComponent("\(UploadTrash.dirName)/abc/one.jpg")
+        try FileManager.default.createDirectory(at: trashed.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: e.uploads.appendingPathComponent("one.jpg"), to: trashed)
+        #expect(try e.service.backup().ok)
+        let fm = FileManager.default
+        #expect(fm.fileExists(atPath: e.remote + "/uploads/\(UploadTrash.dirName)/abc/one.jpg"))
+        #expect(!fm.fileExists(atPath: e.remote + "/uploads/.incoming"))
+        // the disk is lost: restoring brings the Trash back too
+        try fm.removeItem(at: e.uploads)
+        try fm.createDirectory(at: e.uploads, withIntermediateDirectories: true)
+        try e.service.restore(e.remote)
+        #expect(fm.fileExists(atPath: trashed.path))
+    }
+
     @Test func restoreReplacesTheDatabaseAtTheNextStart() throws {
         let e = try env()
         try e.settings.set(.backupDestination, e.remote)
