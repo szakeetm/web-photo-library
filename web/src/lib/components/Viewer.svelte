@@ -9,7 +9,7 @@
 	import { gestureDebug } from '#lib/gestureDebug.svelte.ts';
 	import GestureDebug from './GestureDebug.svelte';
 	import { api, originalUrl, previewUrl, refreshDetail, thumbUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
-	import { isoLabel } from '#lib/dates.ts';
+	import { captureLabel } from '#lib/dates.ts';
 	import { app, setFavorite, setArchived, setStill, rotatePhotos, pendingTurns, deletePhotos, restoreFromTrash, deleteForever, mayChange, pendingOps, queued, reportError } from '#lib/state.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
 	import { liveNotice } from '#lib/liveNotice.svelte.ts';
@@ -786,7 +786,7 @@
 		{/if}
 		<div class="title">
 			{#if asset}
-				<div class="date">{isoLabel(asset.t, asset.tz)}</div>
+				<div class="date">{captureLabel(asset.t, asset.tz)}</div>
 				<div class="sub muted">
 					{index + 1} of {ids.length}{#if trashItem?.virtual} · hidden (its file is untouched){:else if trashItem} · upload (can be deleted from disk){/if}
 				</div>

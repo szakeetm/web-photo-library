@@ -59,8 +59,7 @@
 		{#if first}
 			<p class="muted current">
 				{many ? `${assets.length} photos, from` : 'Now'}
-				{captureLabel(first.t, first.tz)}
-				{offsetLabel(first.tz)}
+				{captureLabel(first.t, first.tz)}{first.tz == null ? ' (time zone unknown: UTC)' : ''}
 			</p>
 		{/if}
 		<div class="fields">
@@ -70,7 +69,7 @@
 				>Time zone
 				<select bind:value={tz}>
 					{#each offsets as o (o)}
-						<option value={o}>{offsetLabel(o).replace('UTC+0', 'UTC')}</option>
+						<option value={o}>{offsetLabel(o)}</option>
 					{/each}
 				</select>
 			</label>

@@ -5,7 +5,7 @@
 	import { api, isPhotosRoot, originalUrl, refreshDetail, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
-	import { captureLabel, isoDateTime, offsetLabel } from '#lib/dates.ts';
+	import { captureLabel, isoDateTime } from '#lib/dates.ts';
 	import { codecLabel, contentRangeTotal, formatDuration } from '#lib/video.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { folderHref, LOCAL_FOLDERS } from '#lib/sources.ts';
@@ -184,7 +184,7 @@
 			<dt>Taken</dt>
 			<dd>
 				{captureLabel(asset.t, asset.tz)}
-				<span class="muted">{offsetLabel(asset.tz)}{detail && !asset.md ? ` · from ${detail.asset.dateSource}` : ''}</span>
+				<span class="muted">{asset.tz == null ? 'time zone unknown (shown as UTC)' : ''}{asset.tz == null && detail && !asset.md ? ' · ' : ''}{detail && !asset.md ? `from ${detail.asset.dateSource}` : ''}</span>
 				{#if asset.md}
 					<div class="muted">
 						Date adjusted{detail?.asset.fileTakenAt

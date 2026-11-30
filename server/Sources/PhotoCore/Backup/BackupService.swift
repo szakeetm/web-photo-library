@@ -650,11 +650,17 @@ public final class BackupService: @unchecked Sendable {
         return pending.location
     }
 
-    static func stamp(_ d: Date) -> String {
+    /// "2026-02-15 14:32 UTC+1" in this Mac's time zone, as the app writes times (the reader's device
+    /// may be in another zone, so it's named).
+    static func stamp(_ d: Date, in zone: TimeZone = .current) -> String {
         let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f.string(from: d)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        let offset = zone.secondsFromGMT(for: d)
+        guard offset != 0 else { return f.string(from: d) + " UTC" }
+        let m = abs(offset) / 60
+        return f.string(from: d) + " UTC" + (offset < 0 ? "\u{2212}" : "+") + "\(m / 60)" + (m % 60 == 0 ? "" : String(format: ":%02d", m % 60))
     }
 
     static func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }

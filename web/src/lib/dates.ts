@@ -58,17 +58,20 @@ export function monthLabel(key: string, locale?: string): string {
 	return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
-/** e.g. "Sunday, 4 July 2021 at 15:30" in the capture's local time. */
-export function captureLabel(t: string, tz: number | null): string {
-	// ISO style everywhere in the app: 2026-02-15 14:32 (24-hour), local time where it was taken
-	return isoLabel(t, tz);
+/** "2026-02-15 14:32 UTC+1": when a photo was taken, in the local time and time zone where it was
+ *  taken (ISO style, 24-hour). A photo whose time zone isn't known shows none (its time is UTC's). */
+export function captureLabel(t: string, tz: number | null, opts: { seconds?: boolean } = {}): string {
+	const time = opts.seconds ? isoLabelSeconds(t, tz) : isoLabel(t, tz);
+	return tz == null ? time : `${time} ${offsetLabel(tz)}`;
 }
 
-/** "2026-02-15 14:32" in this device's time zone: when something happened (a scan, a backup, an edit). */
+/** "2026-02-15 14:32 UTC+1" in this device's time zone: when something happened (a scan, a backup,
+ *  an edit). The zone is said because the server and this device may not share one. */
 export function isoDateTime(d: Date | string | number): string {
 	const x = new Date(d);
 	const p = (n: number) => String(n).padStart(2, '0');
-	return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())}`;
+	const zone = offsetLabel(-x.getTimezoneOffset() * 60);
+	return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())} ${zone}`;
 }
 
 /** "2026-02-15 14:32": the local date and time where the photo was taken. */
@@ -83,8 +86,10 @@ export function isoLabelSeconds(t: string, tz: number | null): string {
 	return d.toISOString().slice(0, 19).replace('T', ' ');
 }
 
+/** "UTC+1", "UTC−3:30", "UTC"; "" when the time zone isn't known. */
 export function offsetLabel(tz: number | null): string {
 	if (tz == null) return '';
+	if (tz === 0) return 'UTC';
 	const sign = tz < 0 ? '−' : '+';
 	const abs = Math.abs(tz);
 	const h = Math.floor(abs / 3600);

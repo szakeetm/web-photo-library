@@ -259,4 +259,11 @@ struct BackupTests {
         #expect(Rclone.join("pcloud:", "Photos") == "pcloud:Photos")
         #expect(Rclone.join("pcloud:Photos", "x") == "pcloud:Photos/x")
     }
+
+    @Test func stampNamesTheTimeZone() {
+        let d = Date(timeIntervalSince1970: 1_720_099_800)  // 2024-07-04 13:30 UTC
+        #expect(BackupService.stamp(d, in: TimeZone(secondsFromGMT: 7200)!) == "2024-07-04 15:30 UTC+2")
+        #expect(BackupService.stamp(d, in: TimeZone(secondsFromGMT: -12600)!) == "2024-07-04 10:00 UTC\u{2212}3:30")
+        #expect(BackupService.stamp(d, in: TimeZone(secondsFromGMT: 0)!) == "2024-07-04 13:30 UTC")
+    }
 }

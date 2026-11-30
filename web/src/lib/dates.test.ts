@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isoLabel, localParts, groupByMonth, monthLabel, sortByLocalTime, localInput, instantOf, dateChangeFor, shiftLabel } from './dates';
+import { captureLabel, isoDateTime, isoLabel, offsetLabel, localParts, groupByMonth, monthLabel, sortByLocalTime, localInput, instantOf, dateChangeFor, shiftLabel } from './dates';
 
 const a = (id: string, t: string, tz: number | null) => ({ id, w: 1, h: 1, t, tz, fav: false, bh: null, ev: 0, folders: [], name: id });
 
@@ -82,5 +82,19 @@ describe('isoLabel', () => {
 		// 13:30 UTC taken at UTC+02:00
 		expect(isoLabel('2024-07-04T13:30:00Z', 7200)).toBe('2024-07-04 15:30');
 		expect(isoLabel('2024-12-31T23:59:00Z', null)).toBe('2024-12-31 23:59');
+	});
+});
+
+describe('time zones in labels', () => {
+	it('names the zone a photo was taken in, and none when unknown', () => {
+		expect(captureLabel('2024-07-04T13:30:00Z', 7200)).toBe('2024-07-04 15:30 UTC+2');
+		expect(captureLabel('2024-07-04T13:30:07Z', -12600, { seconds: true })).toBe('2024-07-04 10:00:07 UTC−3:30');
+		expect(captureLabel('2024-07-04T13:30:00Z', 0)).toBe('2024-07-04 13:30 UTC');
+		expect(captureLabel('2024-07-04T13:30:00Z', null)).toBe('2024-07-04 13:30');
+		expect(offsetLabel(20700)).toBe('UTC+5:45');
+	});
+	it('names this device\'s zone for events', () => {
+		const d = new Date('2024-07-04T13:30:00Z');
+		expect(isoDateTime(d).endsWith(` ${offsetLabel(-d.getTimezoneOffset() * 60)}`)).toBe(true);
 	});
 });
