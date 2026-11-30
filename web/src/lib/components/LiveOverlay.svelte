@@ -7,7 +7,8 @@
 	// Loading is on demand by default, to save data: the clip is fetched when the user first holds the photo
 	// (or hovers/presses the badge), or, with Settings › This device › Live Photos › Load motion in advance
 	// on, half a second after the photo is shown. It is then kept in the device cache (imageCache: same size limit and
-	// eviction as previews). A cached clip is loaded from there as soon as the slide is current, so it
+	// eviction as previews). In local mode (the browser runs on the Mac with the library) the clip comes off
+	// its disk: it is neither loaded in advance nor kept in the cache. A cached clip is loaded from there as soon as the slide is current, so it
 	// plays at once, offline too. A download in progress is aborted when the slide stops being current. It is fetched whole and played from a
 	// blob URL, so "ready" is certain (iOS often won't preload a <video>). While it loads, the badge's
 	// icon spins and, during a hold, a "Loading Live Photo…" pill shows; the clip plays as soon as it
@@ -19,6 +20,7 @@
 	import { net } from '#lib/net.svelte.ts';
 	import { livePrefetch } from '#lib/livePrefetch.svelte.ts';
 	import { liveNotice } from '#lib/liveNotice.svelte.ts';
+	import { app } from '#lib/state.svelte.ts';
 
 	const PREFETCH_DELAY_MS = 500;
 
@@ -77,7 +79,7 @@
 			.catch(() => {});
 		// Prefetch (Settings › This device): download the clip once the photo has been shown for a moment,
 		// so swiping quickly past photos starts no downloads.
-		const timer = livePrefetch.on && !untrack(() => off) ? setTimeout(() => {
+		const timer = livePrefetch.on && !app.local && !untrack(() => off) ? setTimeout(() => {
 			if (live && !failed) armed = true;
 		}, PREFETCH_DELAY_MS) : undefined;
 		return () => {
@@ -129,7 +131,8 @@
 				if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
 				const blob = await res.blob();
 				if (ctl.signal.aborted) return;
-				storeClip(key, blob).catch(() => {}); // full or unavailable storage: just don't keep it
+				// full or unavailable storage: just don't keep it; local mode keeps no cache
+				if (!app.local) storeClip(key, blob).catch(() => {});
 				url = URL.createObjectURL(blob);
 				v.src = url;
 				ready = true;

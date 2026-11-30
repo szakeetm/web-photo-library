@@ -48,16 +48,19 @@
 
 <section>
 	<h3>Live Photos</h3>
-	<div class="row">
+	<div class="row" class:unavailable={app.local}>
 		<div class="label">
 			<div>Load motion in advance</div>
 			<div class="muted small">
 				Download a Live Photo's motion as soon as the photo is open, so holding it plays at once. Otherwise it loads
 				the first time the photo is held. Uses data on mobile networks. Loaded motion is kept in this device's storage.
 			</div>
+			{#if app.local}
+				<div class="muted small">Not available in local mode: motion is read straight from this Mac's disk.</div>
+			{/if}
 		</div>
 		<label class="switch">
-			<input type="checkbox" checked={livePrefetch.on} onchange={(e) => livePrefetch.set((e.target as HTMLInputElement).checked)} />
+			<input type="checkbox" disabled={app.local} checked={livePrefetch.on && !app.local} onchange={(e) => livePrefetch.set((e.target as HTMLInputElement).checked)} />
 			<span>On</span>
 		</label>
 	</div>
@@ -86,3 +89,13 @@
 		</div>
 	</div>
 </section>
+
+<style>
+	/* a setting that doesn't apply here (local mode): shown greyed out, with a line saying why */
+	.unavailable {
+		opacity: 0.5;
+	}
+	.unavailable .switch {
+		cursor: default;
+	}
+</style>
