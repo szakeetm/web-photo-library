@@ -46,7 +46,7 @@ Safari tab), with Local mode off; the phone editor shot is older (the Simulator 
   preview made on demand with ffmpeg (or in bulk from Settings, Videos).
 - **Google Takeout aware.** Dates, locations, descriptions and favourites come from Takeout JSON
   sidecars (with all their naming quirks), then EXIF, then the file date; a sidecar added or edited
-  later is read by the next scan. Duplicate copies that Takeout scatters across album folders are
+  later is read by the next scan of a folder on the Mac (rclone folders: Re-read dates and places). Duplicate copies that Takeout scatters across album folders are
   recognised by content hash and shown once. When one photo is in several places, the copy that knows
   more wins: an Apple Photos date over a sidecar's over the camera's over the file's, and a location
   over none.
