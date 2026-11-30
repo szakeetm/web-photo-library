@@ -183,7 +183,7 @@ struct BackupTests {
         // what was sent, kept here to compare with
         let sent = Fixtures.tempDir().appendingPathComponent("library.sqlite.lzfse")
         try FileManager.default.copyItem(atPath: e.remote + "/library.sqlite.lzfse", toPath: sent.path)
-        #expect(try e.service.verify(rclone, dest: e.remote, files: [(sent, "library.sqlite.lzfse")], uploads: e.uploads.path) == "SHA-256")
+        #expect(try e.service.verify(rclone, dest: e.remote, files: [(sent, "library.sqlite.lzfse")], uploads: (e.uploads.path, ["one.jpg"])) == "SHA-256")
         // the destination's copy got cut short
         let damaged = try Data(contentsOf: sent).prefix(100)
         try damaged.write(to: URL(fileURLWithPath: e.remote + "/library.sqlite.lzfse"))
@@ -195,6 +195,21 @@ struct BackupTests {
         // the next backup puts both right, and says so
         let r = try e.service.backup()
         #expect(r.ok && r.verified == "SHA-256")
+    }
+
+    @Test func aPhotoUploadedDuringTheBackupDoesntFailItsCheck() throws {
+        let e = try env()
+        try e.settings.set(.backupDestination, e.remote)
+        try e.service.backup()
+        let rclone = try #require(Rclone.locate())
+        // arrived after the sync started: not at the destination yet
+        try Data("late".utf8).write(to: e.uploads.appendingPathComponent("late.jpg"))
+        #expect(try rclone.differences(e.uploads.path, in: e.remote + "/uploads") == 1)
+        #expect(try rclone.differences(e.uploads.path, in: e.remote + "/uploads", only: ["one.jpg"]) == 0)
+        // one that was there and went meanwhile (to the Trash) doesn't count either
+        #expect(try rclone.differences(e.uploads.path, in: e.remote + "/uploads", only: ["one.jpg", "gone.jpg"]) == 0)
+        try FileManager.default.removeItem(atPath: e.remote + "/uploads/one.jpg")
+        #expect(try rclone.differences(e.uploads.path, in: e.remote + "/uploads", only: ["one.jpg"]) == 1)
     }
 
     @Test func aBackupFromANewerServerIsRefused() throws {

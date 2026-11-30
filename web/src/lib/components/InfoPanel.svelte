@@ -2,7 +2,7 @@
 	// The viewer's info pane: what is known about the open photo or video, its people, albums, folders,
 	// files and place. On a phone it is a bottom sheet (swipe it down to close; the viewer moves it while
 	// the photo itself is swiped, so its position is the viewer's); from 768 px a side panel.
-	import { api, isPhotosRoot, originalUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
+	import { api, isPhotosRoot, originalUrl, refreshDetail, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { captureLabel, isoDateTime, offsetLabel } from '#lib/dates.ts';
@@ -139,9 +139,7 @@
 			const same = app.people.find((p) => p.name?.toLowerCase() === name.toLowerCase());
 			if (same) await api.assignFace(faceId, same.id);
 			else await api.createPerson(name, [faceId]);
-			const current = asset.id;
-			const d = await api.asset(current);
-			if (current === asset.id) detail = d;
+			await refreshDetail(asset.id, () => asset.id, (d) => (detail = d));
 			app.reload();
 		} catch (e) {
 			alert((e as Error).message);
@@ -152,14 +150,19 @@
 		if (!confirm(name ? `This isn't ${name}?` : "This isn't the same person?")) return;
 		try {
 			await api.assignFace(faceId, null);
-			const current = asset.id;
-			const d = await api.asset(current);
-			if (current === asset.id) detail = d;
+			await refreshDetail(asset.id, () => asset.id, (d) => (detail = d));
 			app.reload();
 		} catch (e) {
 			alert((e as Error).message);
 		}
 	}
+
+	/** Where it was taken: the catalog has it at once, so paging photos keeps the same small map
+	 *  (moved) instead of building a new one each time the details are fetched again. */
+	const where = $derived.by((): [number, number] | null => {
+		const d = detail?.asset;
+		return d?.id === asset.id && d.lat != null && d.lon != null ? [d.lat, d.lon] : (asset.loc ?? null);
+	});
 
 	const fmtExposure = (s: number | null) => (s == null ? '' : s >= 1 ? `${s}s` : `1/${Math.round(1 / s)}s`);
 	const camera = $derived(
@@ -323,21 +326,21 @@
 				<button class="link adjust" onclick={() => navigator.clipboard?.writeText(detail?.text ?? '')}>Copy</button>
 			</details>
 		{/if}
-		{#if detail?.asset.lat != null && detail?.asset.lon != null}
+		{#if where}
 			<!-- where it was taken, last: the place, a small map, and the Places map or Google Maps for more -->
 			<div class="where">
 				<dl>
 					<dt>Location</dt>
 					<dd>
-						{#if detail.place}
+						{#if detail?.place}
 							<a href="/places/{detail.place.id}">{detail.place.name}</a>
 							<span class="muted">{[detail.place.region, detail.place.country].filter((x) => x && x !== detail?.place?.name).join(', ')}</span>
 							<br />
 						{/if}
-						<span class="muted">{detail.asset.lat.toFixed(5)}, {detail.asset.lon.toFixed(5)}</span>
+						<span class="muted">{where[0].toFixed(5)}, {where[1].toFixed(5)}</span>
 					</dd>
 				</dl>
-				<MiniMap lat={detail.asset.lat} lon={detail.asset.lon} />
+				<MiniMap lat={where[0]} lon={where[1]} />
 			</div>
 		{/if}
 	</aside>

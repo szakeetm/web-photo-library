@@ -57,7 +57,11 @@ else
 	[ -L node_modules ] && rm node_modules
 	npm ci --silent
 fi
-npm run build --silent
+# Built beside the live folder (which the running server serves) and swapped in at the restart, so
+# a failed server build doesn't leave the old server serving the new web app.
+rm -rf build.next
+WEB_OUT=build.next npm run build --silent
+[ -d build.next ] || fail "The web build didn't go to build.next (does $REF's vite.config.ts know WEB_OUT?)."
 
 step "Building the server (release)"
 cd "$DEPLOY_DIR/server"
@@ -91,6 +95,11 @@ if [ -n "$OLD" ]; then
 	fi
 	lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null && fail "Port $PORT is still in use; not starting."
 fi
+# the new web app goes live with the new server
+rm -rf "$DEPLOY_DIR/web/build.old"
+[ -d "$DEPLOY_DIR/web/build" ] && mv "$DEPLOY_DIR/web/build" "$DEPLOY_DIR/web/build.old"
+mv "$DEPLOY_DIR/web/build.next" "$DEPLOY_DIR/web/build"
+rm -rf "$DEPLOY_DIR/web/build.old"
 mkdir -p "$(dirname "$LOG")"
 PORT=$PORT nohup "$DEPLOY_DIR/server/.build/release/PhotoServer" >>"$LOG" 2>&1 </dev/null &
 disown

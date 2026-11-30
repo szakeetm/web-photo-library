@@ -11,6 +11,7 @@
 	import { Selection } from '#lib/selection.svelte.ts';
 	import PhotoBrowser from '#lib/components/PhotoBrowser.svelte';
 	import TitleBar from '#lib/components/TitleBar.svelte';
+	import SelectButton from '#lib/components/SelectButton.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 
 	let menu = $state(false);
@@ -45,12 +46,21 @@
 		if (!album) return;
 		const title = prompt('Album name', album.title);
 		if (!title?.trim() || title.trim() === album.title) return;
-		await api.updateAlbum(album.id, { title: title.trim() });
-		await app.reload();
+		try {
+			await api.updateAlbum(album.id, { title: title.trim() });
+			await app.reload();
+		} catch (e) {
+			alert((e as Error).message);
+		}
 	}
 	async function remove() {
 		if (!album || !confirm(`Delete the album “${album.title}”?\nThe photos themselves are not deleted.`)) return;
-		await api.deleteAlbum(album.id);
+		try {
+			await api.deleteAlbum(album.id);
+		} catch (e) {
+			alert((e as Error).message);
+			return;
+		}
 		await app.reload();
 		goto('/albums');
 	}
@@ -64,9 +74,7 @@
 	{#snippet actions()}
 		{#if album}
 			{#if items.length}
-				<button class="btn" onclick={() => (selection.active ? selection.clear() : selection.start())}>
-					{selection.active ? 'Cancel' : 'Select'}
-				</button>
+				<SelectButton {selection} />
 			{/if}
 			<div class="menuwrap">
 				<button class="icon-btn" aria-label="More" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" /></button>

@@ -41,14 +41,21 @@
 
 	const located = $derived(assets.filter((a) => a.loc));
 
+	// Each data given to the source is a generation (`g` on every feature and cluster): its indices
+	// point into that generation's list. After a catalog change the map still draws the old clusters
+	// until the worker has redone them, and those must not be read against the new list.
+	let gen = 0;
+	let genList: CatalogAsset[] = [];
 	function geojson(list: CatalogAsset[]): FeatureCollection {
+		const g = ++gen;
+		genList = list;
 		return {
 			type: 'FeatureCollection',
 			// `i` = position in `list` (oldest first): the cluster keeps the largest = newest photo
 			features: list.map((a, i) => ({
 				type: 'Feature',
 				id: i,
-				properties: { i },
+				properties: { i, g },
 				geometry: { type: 'Point', coordinates: [a.loc![1], a.loc![0]] }
 			}))
 		};
@@ -80,12 +87,15 @@
 		if (!map || !map.getSource('photos')) return;
 		// The heatmap replaces the pins (they would hide it).
 		if (mode === 'heat') return clearMarkers();
-		const list = located;
+		const list = genList;
+		const g = gen;
 		const seen = new Set<string>();
 		const features = map.querySourceFeatures('photos') as MapGeoJSONFeature[];
+		// still the previous generation's clusters: keep its pins until the new ones are ready
+		if (features.some((f) => f.properties.g !== g)) return;
 		for (const f of features) {
 			const p = f.properties as { cluster?: boolean; cluster_id?: number; point_count?: number; i?: number; newest?: number };
-			const key = p.cluster ? `c${p.cluster_id}` : `p${p.i}`;
+			const key = p.cluster ? `${g}c${p.cluster_id}` : `${g}p${p.i}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
 			if (markers.has(key)) continue;
@@ -184,18 +194,19 @@
 		el.addEventListener('wheel', onWheel, { capture: true, passive: false });
 		map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 		map.on('load', () => {
+			const data = geojson(located);
 			map!.addSource('photos', {
 				type: 'geojson',
-				data: geojson(located),
+				data,
 				cluster: true,
 				clusterRadius: 56,
 				clusterMaxZoom: 17,
-				clusterProperties: { newest: ['max', ['get', 'i']] }
+				clusterProperties: { newest: ['max', ['get', 'i']], g: ['max', ['get', 'g']] }
 			});
 			// An invisible layer keeps the clustered tiles loaded so markers can be queried.
 			map!.addLayer({ id: 'photos-hit', type: 'circle', source: 'photos', paint: { 'circle-radius': 1, 'circle-opacity': 0 } });
 			// The heatmap needs every photo as its own point, so it has its own unclustered copy.
-			map!.addSource('photos-heat', { type: 'geojson', data: geojson(located) });
+			map!.addSource('photos-heat', { type: 'geojson', data });
 			map!.addLayer({
 				id: 'photos-heat',
 				type: 'heatmap',
@@ -264,10 +275,10 @@
 
 	// Keep the pins in sync with the catalog (e.g. after a sync).
 	$effect(() => {
-		const data = geojson(located);
+		const list = located;
 		const src = map?.getSource('photos') as GeoJSONSource | undefined;
 		if (!src) return;
-		clearMarkers();
+		const data = geojson(list);
 		src.setData(data);
 		(map!.getSource('photos-heat') as GeoJSONSource | undefined)?.setData(data);
 	});

@@ -59,7 +59,9 @@ func fileResponse(path: String, contentType: String, request: Request, context: 
     let fileIO = FileIO()
     switch ByteRange(header: rangeHeader, size: size) {
     case .full:
-        return Response(status: .ok, headers: headers, body: try await fileIO.loadFile(path: path, context: context))
+        // the size stated above (ETag), not a second look: the body is that many bytes
+        let body = size == 0 ? ResponseBody() : try await fileIO.loadFile(path: path, range: 0...(size - 1), context: context)
+        return Response(status: .ok, headers: headers, body: body)
     case .partial(let range):
         headers[.contentRange] = "bytes \(range.lowerBound)-\(range.upperBound)/\(size)"
         return Response(status: .partialContent, headers: headers,

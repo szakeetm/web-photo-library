@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { focusTrap } from '#lib/focusTrap.ts';
+	import { modal } from '#lib/focusTrap.ts';
 	// Choosing which Google Takeout album folders (folders with a metadata.json, in any source) become
 	// albums. Folders not imported yet, or with photos their album lacks, start out ticked.
 	import { onMount } from 'svelte';
@@ -26,11 +26,6 @@
 	}
 	onMount(() => {
 		load();
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape' && !importing) onClose();
-		};
-		window.addEventListener('keydown', onKey);
-		return () => window.removeEventListener('keydown', onKey);
 	});
 
 	const shown = $derived.by(() => {
@@ -80,7 +75,7 @@
 </script>
 
 <div class="scrim" role="presentation" onclick={() => !importing && onClose()}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="takeout-title" {@attach focusTrap}>
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="takeout-title" {@attach modal(() => !importing && onClose())}>
 	<h3 id="takeout-title">Import Takeout albums</h3>
 	<p class="muted small">
 		Folders with a Google Takeout metadata.json, in every source. Each one you tick becomes an album with its photos (the

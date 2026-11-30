@@ -329,24 +329,40 @@ public final class ExportService: Sendable {
 
     /// The file for an entry: a URL on disk, and whether it is a temporary file to delete afterwards.
     public func resolve(_ entry: ExportEntry, format: ImageFormat) async throws -> (url: URL, temporary: Bool)? {
+        try await resolveNoting(entry, format: format).map { ($0.url, $0.temporary) }
+    }
+
+    /// `resolve`, plus `unedited` when a video couldn't be cut or dated (a format the cutter can't
+    /// write, a damaged file): the original goes in its place rather than one video stopping the export.
+    func resolveNoting(_ entry: ExportEntry, format: ImageFormat) async throws -> (url: URL, temporary: Bool, unedited: Bool)? {
         switch entry.source {
         case .data:
             return nil
         case .original(let id):
             guard let url = try await catalog.originals.file(id) else { throw ExportError.missing(entry.path) }
-            return (url, false)
+            return (url, false, false)
         case .motion(let id, let dated):
             guard let url = try await catalog.originals.motionFile(id) else { throw ExportError.missing(entry.path) }
-            guard dated, let a = try catalog.record(id: id) else { return (url, false) }
+            guard dated, let a = try catalog.record(id: id) else { return (url, false, false) }
             let out = try tempURL(ext: url.pathExtension)
-            try await VideoCutter.cut(source: url, end: nil, to: out, creationDate: a.takenAt, tzOffset: a.tzOffset, ffmpeg: ffmpeg)
-            return (out, true)
-        case .edited(let id):
-            guard let f = try await editedFile(id: id, format: format) else {
-                guard let url = try await catalog.originals.file(id) else { throw ExportError.missing(entry.path) }
-                return (url, false)
+            do {
+                try await VideoCutter.cut(source: url, end: nil, to: out, creationDate: a.takenAt, tzOffset: a.tzOffset, ffmpeg: ffmpeg)
+            } catch is TrimError {
+                return (url, false, true)
             }
-            return (f.url, f.temporary)
+            return (out, true, false)
+        case .edited(let id):
+            let f: (url: URL, name: String, temporary: Bool)?
+            var unedited = false
+            do { f = try await editedFile(id: id, format: format) } catch is TrimError {
+                f = nil
+                unedited = true
+            }
+            guard let f else {
+                guard let url = try await catalog.originals.file(id) else { throw ExportError.missing(entry.path) }
+                return (url, false, unedited)
+            }
+            return (f.url, f.temporary, false)
         }
     }
 
@@ -392,6 +408,7 @@ public final class ExportService: Sendable {
                     skipped: (String) -> Void = { _ in },
                     alreadyThere: (ExportEntry) -> Bool = { _ in false }) async throws {
         var problems: [String] = []
+        var unedited: [String] = []
         for (i, e) in entries.enumerated() {
             if isCancelled() { throw ExportError.cancelled }
             // originals only on a remote source come in batches, ahead of being written
@@ -407,8 +424,8 @@ public final class ExportService: Sendable {
             if case .data(let data) = e.source {
                 try await write(e, nil, data)
             } else {
-                let f: (url: URL, temporary: Bool)?
-                do { f = try await resolve(e, format: format) } catch let error where Self.isMissing(error) {
+                let f: (url: URL, temporary: Bool, unedited: Bool)?
+                do { f = try await resolveNoting(e, format: format) } catch let error where Self.isMissing(error) {
                     problems.append(e.path)
                     skipped(e.path)
                     progress(i + 1)
@@ -416,14 +433,23 @@ public final class ExportService: Sendable {
                 }
                 if let f {
                     defer { if f.temporary { try? FileManager.default.removeItem(at: f.url) } }
+                    if f.unedited { unedited.append(e.path) }
                     try await write(e, f.url, nil)
                 }
             }
             progress(i + 1)
         }
-        if !problems.isEmpty {
-            let text = "These files weren't available (moved or deleted since the last scan) and aren't in this export:\n\n"
-                + problems.joined(separator: "\n") + "\n"
+        if !problems.isEmpty || !unedited.isEmpty {
+            var parts: [String] = []
+            if !problems.isEmpty {
+                parts.append("These files weren't available (moved or deleted since the last scan) and aren't in this export:\n\n"
+                             + problems.joined(separator: "\n") + "\n")
+            }
+            if !unedited.isEmpty {
+                parts.append("These videos couldn't be trimmed or given their adjusted date, and are exported as the originals:\n\n"
+                             + unedited.joined(separator: "\n") + "\n")
+            }
+            let text = parts.joined(separator: "\n")
             let report = ExportEntry(path: Self.problemsFile, source: .data(Data(text.utf8)), modified: Date())
             try await write(report, nil, Data(text.utf8))
         }

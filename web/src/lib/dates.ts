@@ -35,7 +35,10 @@ export const localTime = (a: Pick<CatalogAsset, 't' | 'tz'>) => Date.parse(a.t) 
 
 /** Oldest first by the time shown to the user (local time where each photo was taken). */
 export function sortByLocalTime<T extends Pick<CatalogAsset, 't' | 'tz' | 'id'>>(assets: T[]): T[] {
-	return assets.slice().sort((x, y) => localTime(x) - localTime(y) || (x.id < y.id ? -1 : 1));
+	// each time is parsed once, not at every comparison
+	const keyed = assets.map((a) => ({ a, t: localTime(a) }));
+	keyed.sort((x, y) => x.t - y.t || (x.a.id < y.a.id ? -1 : 1));
+	return keyed.map((k) => k.a);
 }
 
 /** Groups by local month in first-seen order; one group per month even if input isn't sorted. */

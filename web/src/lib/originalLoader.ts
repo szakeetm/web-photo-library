@@ -2,6 +2,7 @@
 // stays up, and only handed over once decoded, so painting it can't stall zooming (a 48 MP photo takes
 // a while).
 import { api, originalUrl } from './api';
+import { readBody } from './http';
 
 /** fetching: the Mac is getting the original from an rclone remote (`remote`) before it can send it;
  *  loading: the original is coming from the Mac to this device; decoding: it is here. */
@@ -23,21 +24,14 @@ export function loadOriginal(id: string, onStatus: (s: OriginalStatus | null) =>
 		if (!stopped) onStatus({ phase: 'loading', received: 0, total: Number(res.headers.get('content-length')) || 0 });
 		if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 		const total = Number(res.headers.get('content-length')) || 0;
-		const reader = res.body.getReader();
-		const chunks: Uint8Array[] = [];
-		let received = 0;
 		let shown = 0;
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			chunks.push(value);
-			received += value.length;
+		const { chunks, received } = await readBody(res.body, (received) => {
 			// a few updates per MB are plenty
 			if (received - shown > 256 * 1024) {
 				shown = received;
 				onStatus({ phase: 'loading', received, total });
 			}
-		}
+		});
 		if (stopped) return;
 		url = URL.createObjectURL(new Blob(chunks as BlobPart[], { type: res.headers.get('content-type') ?? '' }));
 		onStatus({ phase: 'decoding', received, total });

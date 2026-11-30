@@ -4,6 +4,7 @@
 // lookup, so with tens of thousands of thumbnails a cold launch stayed black for many seconds.
 import type { IDBPTransaction } from 'idb';
 import { db, imagesDb, type ImageEntry, type ImagesSchema } from './db';
+import { serverDown } from './http';
 
 /** Where image bytes were kept before (Cache Storage): deleted by the service worker. */
 export const LEGACY_IMAGE_CACHE = 'images-v1';
@@ -36,33 +37,60 @@ export const kindOf = (key: string): CacheKind =>
 /** Bytes per kind, kept up to date with every change so checking the limit needs no full read. */
 export type CacheTotals = Record<CacheKind, number>;
 const TOTALS = 'cacheTotals';
+/** The pinned part of TOTALS: eviction can't drop those, so it plans against the rest. */
+const PINNED = 'cachePinned';
 const zero = (): CacheTotals => ({ thumb: 0, preview: 0, clip: 0 });
+interface Totals {
+	all: CacheTotals;
+	pinned: CacheTotals;
+}
 
 type ImagesTx = IDBPTransaction<ImagesSchema, ('images' | 'meta' | 'blobs')[], 'readwrite'>;
 /** The stored totals; read them before changing entries in the same transaction. */
-async function loadTotals(tx: ImagesTx): Promise<CacheTotals> {
-	return ((await tx.objectStore('meta').get(TOTALS)) as CacheTotals | undefined) ?? (await countTotals(tx));
+async function loadTotals(tx: ImagesTx): Promise<Totals> {
+	const meta = tx.objectStore('meta');
+	const all = (await meta.get(TOTALS)) as CacheTotals | undefined;
+	const pinned = (await meta.get(PINNED)) as CacheTotals | undefined;
+	return all && pinned ? { all, pinned } : await countTotals(tx);
 }
 
-async function saveTotals(tx: ImagesTx, t: CacheTotals, changes: [string, number][]) {
-	for (const [key, delta] of changes) t[kindOf(key)] = Math.max(0, t[kindOf(key)] + delta);
-	await tx.objectStore('meta').put(t, TOTALS);
+/** Applies entry changes (before → after; undefined when absent) to the totals and stores them. */
+async function saveTotals(tx: ImagesTx, t: Totals, changes: [ImageEntry | undefined, ImageEntry | undefined][] = []) {
+	for (const [before, after] of changes) {
+		const delta = { all: zero(), pinned: zero() };
+		for (const [e, sign] of [[before, -1], [after, 1]] as const) {
+			if (!e) continue;
+			delta.all[kindOf(e.url)] += sign * e.bytes;
+			if (e.pins.length) delta.pinned[kindOf(e.url)] += sign * e.bytes;
+		}
+		for (const which of ['all', 'pinned'] as const)
+			for (const k of Object.keys(delta[which]) as CacheKind[]) t[which][k] = Math.max(0, t[which][k] + delta[which][k]);
+	}
+	await tx.objectStore('meta').put(t.all, TOTALS);
+	await tx.objectStore('meta').put(t.pinned, PINNED);
 }
 
 /** Totals from scratch (first use after an update): one full read. */
-async function countTotals(tx: ImagesTx): Promise<CacheTotals> {
-	const t = zero();
-	for (const e of await tx.objectStore('images').getAll()) t[kindOf(e.url)] += e.bytes;
+async function countTotals(tx: ImagesTx): Promise<Totals> {
+	const t = { all: zero(), pinned: zero() };
+	for (const e of await tx.objectStore('images').getAll()) {
+		t.all[kindOf(e.url)] += e.bytes;
+		if (e.pins.length) t.pinned[kindOf(e.url)] += e.bytes;
+	}
+	return t;
+}
+
+async function storedTotals(): Promise<Totals> {
+	const d = await imagesDb();
+	const tx = d.transaction(['images', 'meta', 'blobs'], 'readwrite');
+	const t = await loadTotals(tx);
+	await saveTotals(tx, t);
+	await tx.done;
 	return t;
 }
 
 export async function cacheTotals(): Promise<CacheTotals> {
-	const d = await imagesDb();
-	const tx = d.transaction(['images', 'meta', 'blobs'], 'readwrite');
-	const t = await loadTotals(tx);
-	await tx.objectStore('meta').put(t, TOTALS);
-	await tx.done;
-	return t;
+	return (await storedTotals()).all;
 }
 
 /** Keeps an image on the device (keeps existing pins). */
@@ -86,8 +114,9 @@ export async function recordImage(key: string, bytes: number, pin?: number, blob
 	const prev = await store.get(key);
 	const pins = new Set(prev?.pins ?? []);
 	if (pin != null) pins.add(pin);
-	await store.put({ url: key, bytes, lastAccess: Date.now(), pins: [...pins] });
-	await saveTotals(tx, totals, [[key, bytes - (prev?.bytes ?? 0)]]);
+	const next = { url: key, bytes, lastAccess: Date.now(), pins: [...pins] };
+	await store.put(next);
+	await saveTotals(tx, totals, [[prev, next]]);
 	await tx.done;
 }
 
@@ -108,37 +137,60 @@ export async function touchImages(keys: Iterable<string>) {
  * Returns the image's size, or throws when the network fails.
  */
 export async function cacheAndPin(key: string, albumId: number): Promise<number> {
-	const d = await imagesDb();
-	const existing = await d.get('images', key);
-	if (existing && (await d.getKey('blobs', key)) != null) {
-		if (!existing.pins.includes(albumId)) await d.put('images', { ...existing, pins: [...existing.pins, albumId] });
-		return existing.bytes;
-	}
+	const bytes = await pinExisting(key, albumId);
+	if (bytes != null) return bytes;
 	let res: Response;
 	try {
 		res = await fetch(key, { headers: { 'X-Client-Cache': 'pin' } });
 	} catch {
 		throw new NetworkError();
 	}
-	// 502–504 without our version header: Tailscale reached the Mac but not the server.
-	if (res.status >= 502 && res.status <= 504 && !res.headers.get('X-API-Version')) throw new NetworkError();
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (serverDown(res)) throw new NetworkError();
+	if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
 	const body = await res.blob();
 	const blob = body.type ? body : new Blob([body], { type: res.headers.get('content-type') ?? '' });
 	await storeImage(key, blob, albumId);
 	return blob.size;
 }
 
+/** Pins `key` if its bytes are cached, and returns its size; one transaction, so an eviction can't
+ *  drop the bytes between the check and the pin. */
+async function pinExisting(key: string, albumId: number): Promise<number | null> {
+	const d = await imagesDb();
+	const tx = d.transaction(['images', 'meta', 'blobs'], 'readwrite');
+	const store = tx.objectStore('images');
+	const existing = await store.get(key);
+	if (!existing || (await tx.objectStore('blobs').getKey(key)) == null) {
+		await tx.done;
+		return null;
+	}
+	if (!existing.pins.includes(albumId)) {
+		const totals = await loadTotals(tx);
+		const next = { ...existing, pins: [...existing.pins, albumId] };
+		await store.put(next);
+		await saveTotals(tx, totals, [[existing, next]]);
+	}
+	await tx.done;
+	return existing.bytes;
+}
+
 /** Removes `albumId` from every image except those in `keep`. */
 export async function releasePins(albumId: number, keep: Set<string> = new Set()) {
 	const d = await imagesDb();
-	const tx = d.transaction('images', 'readwrite');
-	let cursor = await tx.store.openCursor();
+	const tx = d.transaction(['images', 'meta', 'blobs'], 'readwrite');
+	const totals = await loadTotals(tx);
+	const changes: [ImageEntry, ImageEntry][] = [];
+	let cursor = await tx.objectStore('images').openCursor();
 	while (cursor) {
 		const e = cursor.value;
-		if (e.pins.includes(albumId) && !keep.has(e.url)) cursor.update({ ...e, pins: e.pins.filter((p) => p !== albumId) });
+		if (e.pins.includes(albumId) && !keep.has(e.url)) {
+			const next = { ...e, pins: e.pins.filter((p) => p !== albumId) };
+			cursor.update(next);
+			changes.push([e, next]);
+		}
 		cursor = await cursor.continue();
 	}
+	await saveTotals(tx, totals, changes);
 	await tx.done;
 }
 
@@ -146,9 +198,12 @@ export async function releasePins(albumId: number, keep: Set<string> = new Set()
 // mustn't push out thousands of thumbnails); thumbnails, which make scrolling fast, are only evicted
 // once previews and clips are gone or thumbnails use more than THUMB_SHARE. Trimming goes a little
 // below the limit (SLACK) so it doesn't run again on every new image.
+// Downloads (pinned) count toward the limit but can't be evicted, so the rest gets what they leave,
+// and at least BROWSE_SHARE of the limit: with downloads above the limit, browsing still has a cache.
 const CLIP_SHARE = 0.15;
 const THUMB_SHARE = 0.5;
 const SLACK = 0.9;
+const BROWSE_SHARE = 0.2;
 
 /** Decides, entry by entry from the least recently used, what to drop to fit `limit`. */
 export class EvictionPlan {
@@ -156,12 +211,15 @@ export class EvictionPlan {
 	private need: number;
 	private thumbs: number;
 	readonly protectedThumbs: number;
-	constructor(totals: CacheTotals, private limit: number) {
-		const total = totals.thumb + totals.preview + totals.clip;
-		this.clipNeed = totals.clip > CLIP_SHARE * limit ? totals.clip - CLIP_SHARE * SLACK * limit : 0;
-		this.need = total > limit ? total - SLACK * limit : 0;
-		this.thumbs = totals.thumb;
-		this.protectedThumbs = THUMB_SHARE * limit;
+	constructor(totals: CacheTotals, limit: number, pinned: CacheTotals = zero()) {
+		const sum = (t: CacheTotals) => t.thumb + t.preview + t.clip;
+		const budget = Math.max(limit - sum(pinned), BROWSE_SHARE * limit);
+		const clips = totals.clip - pinned.clip;
+		const total = sum(totals) - sum(pinned);
+		this.clipNeed = clips > CLIP_SHARE * budget ? clips - CLIP_SHARE * SLACK * budget : 0;
+		this.need = total > budget ? total - SLACK * budget : 0;
+		this.thumbs = totals.thumb - pinned.thumb;
+		this.protectedThumbs = THUMB_SHARE * budget;
 	}
 	get done() {
 		return this.clipNeed <= 0 && this.need <= 0;
@@ -188,8 +246,12 @@ export class EvictionPlan {
 /** Which entries to drop to fit `limit` (pure version of evictToLimit, for tests). */
 export function chooseEvictions(entries: ImageEntry[], limit: number): string[] {
 	const totals = zero();
-	for (const e of entries) totals[kindOf(e.url)] += e.bytes;
-	const plan = new EvictionPlan(totals, limit);
+	const pinned = zero();
+	for (const e of entries) {
+		totals[kindOf(e.url)] += e.bytes;
+		if (e.pins.length) pinned[kindOf(e.url)] += e.bytes;
+	}
+	const plan = new EvictionPlan(totals, limit, pinned);
 	const lru = entries.slice().sort((a, b) => a.lastAccess - b.lastAccess);
 	const out = new Set<string>();
 	for (const e of lru) {
@@ -211,13 +273,13 @@ async function deleteEntries(keys: string[]) {
 	const store = tx.objectStore('images');
 	const blobs = tx.objectStore('blobs');
 	const totals = await loadTotals(tx);
-	const changes: [string, number][] = [];
+	const changes: [ImageEntry, undefined][] = [];
 	for (const k of keys) {
 		const e = await store.get(k);
 		if (e && e.pins.length === 0) {
 			store.delete(k);
 			blobs.delete(k);
-			changes.push([k, -e.bytes]);
+			changes.push([e, undefined]);
 		}
 	}
 	await saveTotals(tx, totals, changes);
@@ -226,7 +288,8 @@ async function deleteEntries(keys: string[]) {
 
 /** Trims the cache to `limit`: O(1) when under it, else walks entries from the least recently used. */
 export async function evictToLimit(limit: number) {
-	const plan = new EvictionPlan(await cacheTotals(), limit);
+	const t = await storedTotals();
+	const plan = new EvictionPlan(t.all, limit, t.pinned);
 	if (plan.done) return 0;
 	const d = await imagesDb();
 	const victims = new Set<string>();
@@ -317,7 +380,7 @@ export async function clearImages(keepPinned: boolean) {
 		const tx = d.transaction(['images', 'meta', 'blobs'], 'readwrite');
 		await tx.objectStore('images').clear();
 		await tx.objectStore('blobs').clear();
-		await tx.objectStore('meta').put(zero(), TOTALS);
+		await saveTotals(tx, { all: zero(), pinned: zero() });
 		await tx.done;
 		return;
 	}

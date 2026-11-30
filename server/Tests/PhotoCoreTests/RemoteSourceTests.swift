@@ -138,6 +138,22 @@ struct RemoteSourceTests {
         #expect(try e.db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM asset WHERE missingSince IS NOT NULL") } == 1)
     }
 
+    /// One file that can't be fetched doesn't hold back the rest of its batch; it is tried again next time.
+    @Test func aFileThatCantBeFetchedDoesntHoldBackItsBatch() throws {
+        let e = try env()
+        let b = e.remote.appendingPathComponent("2021/b.jpg").path
+        chmod(b, 0o000)
+        defer { chmod(b, 0o644) }
+        let s = e.scanner()
+        s.batchFiles = 400   // a.jpg and b.jpg in one batch
+        let r = try s.detectChanges(progress: { _, _ in }, isCancelled: { false }) { _ in }
+        #expect(r.added == 1 && r.errors.contains { $0.contains("2021/b.jpg") }, "\(r)")
+        #expect(try e.db.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM remote_skip") } == 0)
+        chmod(b, 0o644)
+        let (again, _) = try e.scan()
+        #expect(again.added == 1 && again.unchanged == 1, "\(again)")
+    }
+
     @Test func aFileFetchedButNotKeptIsNotFetchedAgainUntilItChanges() throws {
         let e = try env()
         let clip = e.remote.appendingPathComponent("2021/broken.mp4")

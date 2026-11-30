@@ -5,9 +5,10 @@
 
 	let { page }: { page: SettingsPage } = $props();
 	let owner = $state('');
-	// what the server has, whenever it is (re)loaded
+	// what the server has, when that changes (not on every reload of the settings: that would wipe what is typed)
+	const saved = $derived(page.settings?.ownerLogin ?? '');
 	$effect(() => {
-		owner = page.settings?.ownerLogin ?? '';
+		owner = saved;
 	});
 	async function saveOwner() {
 		await page.attempt(async () => {

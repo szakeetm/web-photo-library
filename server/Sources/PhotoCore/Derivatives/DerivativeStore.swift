@@ -171,7 +171,7 @@ public final class DerivativeStore: @unchecked Sendable {
         let maps = GainMap.all(in: src)
         guard !maps.isEmpty else { return (image, .none) }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-        let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber).flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
+        let orientation = CGImagePropertyOrientation(properties: props)
         let w = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
         let h = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
         let longSide = max(w, h)
@@ -228,7 +228,7 @@ public final class DerivativeStore: @unchecked Sendable {
             throw DerivativeError.unreadableSource(path)
         }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-        let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber).flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
+        let orientation = CGImagePropertyOrientation(properties: props)
         var image = full
         if orientation != .up {
             let ci = CIImage(cgImage: full).oriented(orientation)
@@ -308,21 +308,29 @@ public final class DerivativeStore: @unchecked Sendable {
     }
 
     func write(_ image: CGImage, hdr: HDRMetadata = .none, to target: URL, format: ImageFormat) throws {
+        var props = hdr.imageProperties
+        props[kCGImageDestinationLossyCompressionQuality] = format.quality
+        try Self.encode(image, as: format.utType, properties: props, gainMaps: hdr.gainMaps, to: target)
+    }
+
+    /// Encodes `image` into a hidden temporary file next to `target`, then puts it in place: readers never
+    /// see a half-written file. The temporary file is deleted when any step fails.
+    static func encode(_ image: CGImage, as type: UTType, properties: [CFString: Any], gainMaps: [GainMap] = [], to target: URL) throws {
         let dir = target.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let tmp = dir.appendingPathComponent(".\(UUID().uuidString).tmp")
-        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, format.utType.identifier as CFString, 1, nil) else {
-            throw DerivativeError.encodeFailed(target.path)
-        }
-        var props = hdr.imageProperties
-        props[kCGImageDestinationLossyCompressionQuality] = format.quality
-        CGImageDestinationAddImage(dest, image, props as CFDictionary)
-        for map in hdr.gainMaps { CGImageDestinationAddAuxiliaryDataInfo(dest, map.type, map.info as CFDictionary) }
-        guard CGImageDestinationFinalize(dest) else {
+        do {
+            guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, type.identifier as CFString, 1, nil) else {
+                throw DerivativeError.encodeFailed(target.path)
+            }
+            CGImageDestinationAddImage(dest, image, properties as CFDictionary)
+            for map in gainMaps { CGImageDestinationAddAuxiliaryDataInfo(dest, map.type, map.info as CFDictionary) }
+            guard CGImageDestinationFinalize(dest) else { throw DerivativeError.encodeFailed(target.path) }
+            _ = try FileManager.default.replaceItemAt(target, withItemAt: tmp)
+        } catch {
             try? FileManager.default.removeItem(at: tmp)
-            throw DerivativeError.encodeFailed(target.path)
+            throw error
         }
-        _ = try FileManager.default.replaceItemAt(target, withItemAt: tmp)
     }
 
     private func lockFor(_ key: String) -> NSLock {
@@ -331,7 +339,8 @@ public final class DerivativeStore: @unchecked Sendable {
         return stripes[Int(UInt(bitPattern: h.finalize()) % UInt(stripes.count))]
     }
 
-    /// Deletes every derivative of an asset (all kinds, formats and edit versions).
+    /// Deletes every derivative of an asset (all kinds, formats and edit versions), its editor gain map
+    /// and its video filmstrips.
     public func remove(id: String) {
         let fm = FileManager.default
         for kind in DerivativeKind.allCases {
@@ -340,5 +349,16 @@ public final class DerivativeStore: @unchecked Sendable {
                 try? fm.removeItem(at: dir.appendingPathComponent(name))
             }
         }
+        try? fm.removeItem(at: gainMapURL(id: id))
+        // frames/<id>-<n>.jpg, n from 2 to 30 (the filmstrip route's range): named directly, the folder is flat and large
+        let frames = cacheDir.appendingPathComponent("frames", isDirectory: true)
+        for n in 2...30 { try? fm.removeItem(at: frames.appendingPathComponent("\(id)-\(n).jpg")) }
+    }
+}
+
+extension CGImagePropertyOrientation {
+    /// The orientation image properties give (up when they don't say).
+    init(properties: [CFString: Any]?) {
+        self = (properties?[kCGImagePropertyOrientation] as? NSNumber).flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
     }
 }

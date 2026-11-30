@@ -103,6 +103,7 @@ class AppState {
 	private syncing: Promise<void> | null = null;
 	private again = false;
 	private announce = false;
+	private checking = false;
 
 	async init() {
 		if (this.started) return;
@@ -112,7 +113,11 @@ class AppState {
 		// Chrome decide on their own; Firefox would ask the user, unprompted, so there it waits for a
 		// download for offline use or Settings → Keep on this device.
 		if (!isFirefox) navigator.storage?.persist?.()?.catch(() => {});
-		net.onReconnect(() => this.reload(true));
+		// Not when the sync's own health check found the server again: that sync goes on to fetch the
+		// changes, and another one queued behind it would ask for them twice.
+		net.onReconnect(() => {
+			if (!this.checking) this.reload(true);
+		});
 		// Changes made on another device: the server is asked for what changed (a small delta) when
 		// the app comes back to the screen (iOS resumes a Home Screen app instead of restarting it)
 		// and every half minute while it is on screen.
@@ -166,7 +171,8 @@ class AppState {
 	private async syncOnce(shown: boolean) {
 		try {
 			if (shown) this.sync = 'reaching';
-			const health = await net.check();
+			this.checking = true;
+			const health = await net.check().finally(() => (this.checking = false));
 			if (!health) {
 				// Offline: keep showing the device copy.
 				this.error = this.meta ? null : "Can't reach the server.";
@@ -289,7 +295,8 @@ export async function setFavorite(ids: string[], favorite: boolean) {
 		await whilePending(ids, { fav: favorite }, () => queued(ids, () => api.setFavorite(ids, favorite)));
 	} catch (e) {
 		// only these photos go back (other changes made meanwhile stay)
-		for (const [i, f] of was) if (app.byId.get(i)?.fav === favorite) patchAssets([i], { fav: f });
+		const byId = app.byId;
+		for (const f of [true, false]) patchAssets([...was].filter(([i, w]) => w === f && byId.get(i)?.fav === favorite).map(([i]) => i), { fav: f });
 		throw e;
 	}
 	app.reload(); // persist to the device copy
@@ -308,7 +315,8 @@ export async function setStill(ids: string[], still: boolean) {
 	try {
 		await whilePending(chosen, flags(still), () => queued(chosen, () => api.setStill(chosen, still)));
 	} catch (e) {
-		for (const i of chosen) if (!!app.byId.get(i)?.st === still) patchAssets([i], flags(!still));
+		const byId = app.byId;
+		patchAssets(chosen.filter((i) => !!byId.get(i)?.st === still), flags(!still));
 		throw e;
 	}
 	app.reload();
@@ -321,7 +329,10 @@ export async function setArchived(ids: string[], archived: boolean) {
 	try {
 		await whilePending(ids, { arc: archived || undefined }, () => queued(ids, () => api.setArchived(ids, archived)));
 	} catch (e) {
-		for (const [i, f] of was) if ((app.byId.get(i)?.arc ?? false) === archived) patchAssets([i], { arc: f || undefined });
+		const byId = app.byId;
+		for (const f of [true, false]) {
+			patchAssets([...was].filter(([i, w]) => w === f && (byId.get(i)?.arc ?? false) === archived).map(([i]) => i), { arc: f || undefined });
+		}
 		throw e;
 	}
 	app.reload();

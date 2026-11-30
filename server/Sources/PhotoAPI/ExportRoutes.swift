@@ -140,6 +140,43 @@ actor BoundedPipe {
     var buffered: Int { buffer.count }
 }
 
+/// Files made for one response (an export with its date written in, a trimmed video) are deleted once
+/// sent; a response whose body never ran leaves its file behind, so old ones are swept now and then.
+enum ExportWork {
+    private static let lastSweep = LockedBox(Date.distantPast)
+
+    static func dir(_ cacheDir: URL) -> URL { cacheDir.appendingPathComponent("exports/work", isDirectory: true) }
+
+    /// Deletes work files older than `maxAge` (a download in progress keeps reading a deleted file).
+    /// At most every 10 minutes unless `force`.
+    static func sweep(_ cacheDir: URL, maxAge: TimeInterval = 3600, force: Bool = false) {
+        let now = Date()
+        var due = force
+        lastSweep.mutate { if due || now.timeIntervalSince($0) > 600 { $0 = now; due = true } }
+        guard due else { return }
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: dir(cacheDir), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for f in files {
+            let modified = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if now.timeIntervalSince(modified) > maxAge { try? fm.removeItem(at: f) }
+        }
+    }
+}
+
+/// Streams a file; `delete`: one made for this response, deleted once sent (or the client went away).
+func streamedFile(_ url: URL, delete: Bool) -> ResponseBody {
+    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
+    return ResponseBody(contentLength: size) { writer in
+        defer { if delete { try? FileManager.default.removeItem(at: url) } }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        while let chunk = try handle.readChunk(upToCount: 1 << 20), !chunk.isEmpty {
+            try await writer.write(ByteBuffer(data: chunk))
+        }
+        try await writer.finish(nil)
+    }
+}
+
 /// A ZIP downloaded to another device is made in one go and can't be resumed: above this, the browser
 /// writes the files into a folder itself (or the export is made on the Mac).
 enum ZipLimit {
@@ -186,7 +223,7 @@ extension APIRoutes {
                           cacheDir: services.paths.cacheDir)
         }
         // files left behind by exports that were running when the server stopped
-        try? FileManager.default.removeItem(at: services.paths.cacheDir.appendingPathComponent("exports/work", isDirectory: true))
+        try? FileManager.default.removeItem(at: ExportWork.dir(services.paths.cacheDir))
 
         // How big an export would be, and whether this device may have it as a ZIP.
         api.post("exports/estimate") { req, ctx in
@@ -194,7 +231,7 @@ extension APIRoutes {
                 return errorResponse(.badRequest, "Invalid export.")
             }
             let entries: [ExportEntry]
-            do { entries = try await blocking { try exporter().plan(options) } } catch ExportError.empty {
+            do { entries = try await offCooperativePool { try exporter().plan(options) } } catch ExportError.empty {
                 entries = []
             } catch let e as ExportError {
                 return errorResponse(.badRequest, e.description)
@@ -226,7 +263,7 @@ extension APIRoutes {
                 folder = url
             }
             let entries: [ExportEntry]
-            do { entries = try await blocking { try exporter().plan(body.options) } } catch let e as ExportError {
+            do { entries = try await offCooperativePool { try exporter().plan(body.options) } } catch let e as ExportError {
                 return errorResponse(.badRequest, e.description)
             }
             let summary = ExportSummary(entries)
@@ -241,7 +278,7 @@ extension APIRoutes {
                 let target = folder.appendingPathComponent(name, isDirectory: true)
                 // what's already there from an earlier run of the same export isn't written again
                 let resume = ExportService.alreadyInFolder(target)
-                let needed = try await blocking { entries.filter { !resume($0) }.reduce(Int64(0)) { $0 + $1.bytes } }
+                let needed = try await offCooperativePool { entries.filter { !resume($0) }.reduce(Int64(0)) { $0 + $1.bytes } }
                 if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
                    Double(needed) * 1.05 > Double(free) {
                     let f = ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
@@ -325,36 +362,38 @@ extension APIRoutes {
             // are only on a remote source are fetched together (one rclone run, parallel transfers).
             if n % ExportService.prefetchBatch == 0 {
                 let batch = job.entries[n..<min(n + ExportService.prefetchBatch, job.entries.count)]
-                try await blocking { service.prefetch(batch, isCancelled: { false }) }
+                try await offCooperativePool { service.prefetch(batch, isCancelled: { false }) }
             }
+            ExportWork.sweep(services.paths.cacheDir)
             let f: (url: URL, temporary: Bool)?
-            do { f = try await renderLimiter.run { try await service.resolve(entry, format: job.options.format) } } catch where ExportService.isMissing(error) {
+            do {
+                // the original first (maybe a download from a remote): a render slot is only held to render
+                let id: String
+                switch entry.source {
+                case .original(let i), .edited(let i): id = i; _ = try await services.catalog.originals.file(i)
+                case .motion(let i, _): id = i; _ = try await services.catalog.originals.motionFile(i)
+                case .data: throw HTTPError(.notFound)
+                }
+                let format = job.options.format
+                f = try await renderingSlot(if: rendersOnExport(id)) { try await service.resolve(entry, format: format) }
+            } catch where ExportService.isMissing(error) {
                 return errorResponse(.gone, "Not available (moved or deleted since the last scan): \(entry.path)")
             }
             guard let f else { throw HTTPError(.notFound) }
-            let url = f.url
-            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
-            let temporary = f.temporary
-            let body = ResponseBody(contentLength: size) { writer in
-                defer { if temporary { try? FileManager.default.removeItem(at: url) } }
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                while let chunk = try handle.readChunk(upToCount: 1 << 20), !chunk.isEmpty {
-                    try await writer.write(ByteBuffer(data: chunk))
-                }
-                try await writer.finish(nil)
-            }
-            return Response(status: .ok, headers: headers, body: body)
+            return Response(status: .ok, headers: headers, body: streamedFile(f.url, delete: f.temporary))
         }
 
         // The ZIP, streamed while the files are made (downloadable once).
         api.get("exports/:id/download") { _, ctx in
             guard let id = ctx.parameters.get("id"), let job = registry.get(id), job.target == "zip" else { throw HTTPError(.notFound) }
-            guard registry.start(id) else { return errorResponse(.conflict, "This export was already downloaded.") }
+            guard job.state == "ready" else { return errorResponse(.conflict, "This export was already downloaded.") }
             let service = exporter()
             let entries = job.entries
             let format = job.options.format
             let body = ResponseBody { writer in
+                // marked running only here: a response whose body never runs leaves it ready (and forgotten
+                // after an hour) instead of running forever
+                guard registry.start(id) else { throw HTTPError(.conflict) }
                 // the writer can't be captured by the maker: hand the bytes over through a pipe that
                 // holds a few MB, so the maker waits for a slow network
                 let pipe = BoundedPipe(capacity: 8)

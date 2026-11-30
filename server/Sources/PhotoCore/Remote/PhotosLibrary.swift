@@ -272,7 +272,7 @@ public enum PhotosLibraries {
                 SELECT f.* FROM file f JOIN asset a ON a.id = f.assetId WHERE f.root = ? AND a.fileDateSource = 'photos'
                 """, arguments: [root])
         }
-        var entries: [String: Set<String>] = [:]
+        var entries: LibraryScanner.SidecarDirs = [:]
         for row in rows {
             let url = scanner.root.appendingPathComponent(row.relPath)
             guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { continue }

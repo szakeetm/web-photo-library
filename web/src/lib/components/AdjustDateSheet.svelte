@@ -13,7 +13,9 @@
 	const assets = $derived(ids.map((i) => app.byId.get(i)).filter((a) => a != null));
 	// svelte-ignore state_referenced_locally
 	const first = assets.reduce((m, a) => (Date.parse(a.t) < Date.parse(m.t) ? a : m), assets[0]);
-	const startTz = first?.tz ?? -new Date().getTimezoneOffset() * 60;
+	// a photo without a time zone is shown in UTC everywhere else, so it starts as UTC here too
+	// (in the device's zone, leaving the fields alone would still move it)
+	const startTz = first?.tz ?? 0;
 
 	let date = $state(first ? localInput(first.t, startTz).slice(0, 10) : '');
 	let time = $state(first ? localInput(first.t, startTz).slice(11) : '');
@@ -42,7 +44,8 @@
 		}
 	}
 
-	const save = () => run(() => changeDates(ids, dateChangeFor(assets, edit)));
+	// no time zone counts as UTC (as shown): leaving UTC selected keeps it unset rather than setting one
+	const save = () => run(() => changeDates(ids, dateChangeFor(assets.map((a) => ({ t: a.t, tz: a.tz ?? 0 })), edit)));
 	const revert = () => run(() => revertDates(ids.filter((i) => app.byId.get(i)?.md)));
 </script>
 

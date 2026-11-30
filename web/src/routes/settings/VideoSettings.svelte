@@ -2,6 +2,7 @@
 	// Settings → Videos: converting the videos browsers can't play, and how long conversions are kept.
 	import { onMount } from 'svelte';
 	import { api, type ConvertAllState } from '#lib/api.ts';
+	import { repeat } from '#lib/repeat.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { formatBytes } from '#lib/format.ts';
@@ -28,8 +29,7 @@
 	const videosRunning = $derived(vid?.state === 'running');
 	$effect(() => {
 		if (!videosRunning) return;
-		const t = setInterval(loadVideos, 2000);
-		return () => clearInterval(t);
+		return repeat(loadVideos, 2000);
 	});
 </script>
 

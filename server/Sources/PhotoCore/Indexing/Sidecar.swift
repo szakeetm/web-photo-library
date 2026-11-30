@@ -17,36 +17,55 @@ public enum SidecarLocator {
     static let minTruncatedStem = 30
 
     public static func sidecar(for imageName: String, in dirEntries: Set<String>) -> String? {
+        sidecar(for: imageName, in: Directory(dirEntries))
+    }
+
+    /// A folder's JSON files, indexed once for all its photos (a Takeout folder can hold thousands).
+    public struct Directory: Sendable {
+        /// NFC spelling → the on-disk one
+        let byNFC: [String: String]
+        /// Truncated long names: the first `minTruncatedStem` characters of a stem → (json, stem).
+        let longStems: [String: [(key: String, stem: String)]]
+
+        public init(_ entries: Set<String>) {
+            var byNFC: [String: String] = [:]
+            for e in entries where e.lowercased().hasSuffix(".json") { byNFC[SidecarLocator.nfc(e)] = e }
+            var longStems: [String: [(key: String, stem: String)]] = [:]
+            for key in byNFC.keys {
+                let s = SidecarLocator.jsonStem(key)
+                if s.count >= SidecarLocator.minTruncatedStem { longStems[String(s.prefix(SidecarLocator.minTruncatedStem)), default: []].append((key, s)) }
+            }
+            self.byNFC = byNFC
+            self.longStems = longStems
+        }
+    }
+
+    public static func sidecar(for imageName: String, in dir: Directory) -> String? {
         // Compare in NFC; map back to the on-disk spelling.
-        var byNFC: [String: String] = [:]
-        for e in dirEntries where e.lowercased().hasSuffix(".json") { byNFC[nfc(e)] = e }
         let name = nfc(imageName)
-        guard let hit = locate(name, jsons: byNFC) else { return nil }
-        return byNFC[hit]
+        guard let hit = locate(name, in: dir) else { return nil }
+        return dir.byNFC[hit]
     }
 
     static func nfc(_ s: String) -> String { s.precomposedStringWithCanonicalMapping }
 
-    private static func locate(_ name: String, jsons: [String: String]) -> String? {
-        if let direct = direct(name, counter: nil, jsons: jsons) { return direct }
+    private static func locate(_ name: String, in dir: Directory) -> String? {
+        if let direct = direct(name, counter: nil, jsons: dir.byNFC) { return direct }
 
         // Duplicate counter: "B(k).ext" ↔ "B.ext(k).json"
         if let (base, k, ext) = splitCounter(name),
-           let hit = direct(base + ext, counter: k, jsons: jsons) { return hit }
+           let hit = direct(base + ext, counter: k, jsons: dir.byNFC) { return hit }
 
         // Edited copies use the original's sidecar.
         let (stem, ext) = splitExt(name)
         for suffix in editedSuffixes where stem.lowercased().hasSuffix(suffix) {
             let original = String(stem.dropLast(suffix.count)) + ext
-            if let hit = locate(original, jsons: jsons) { return hit }
+            if let hit = locate(original, in: dir) { return hit }
         }
 
         // Truncated long names: a unique json whose stem is a long-enough prefix of the name.
-        let matches = jsons.keys.filter { key in
-            let s = jsonStem(key)
-            return s.count >= minTruncatedStem && s != name && name.hasPrefix(s)
-        }
-        return matches.count == 1 ? matches.first : nil
+        let matches = (dir.longStems[String(name.prefix(minTruncatedStem))] ?? []).filter { $0.stem != name && name.hasPrefix($0.stem) }
+        return matches.count == 1 ? matches.first?.key : nil
     }
 
     private static func direct(_ name: String, counter: String?, jsons: [String: String]) -> String? {
@@ -54,14 +73,10 @@ public enum SidecarLocator {
         for candidate in ["\(name)\(c).json", "\(name).\(supplemental)\(c).json"] where jsons[candidate] != nil {
             return candidate
         }
-        // Truncated "supplemental-metadata" suffix, e.g. "IMG.jpg.supplemental-metad.json"
-        let prefix = name + "."
-        let suffix = c + ".json"
-        for key in jsons.keys.sorted() where key.hasPrefix(prefix) && key.hasSuffix(suffix) {
-            let middle = key.dropFirst(prefix.count).dropLast(suffix.count)
-            if !middle.isEmpty && supplemental.hasPrefix(middle) { return key }
-        }
-        return nil
+        // Truncated "supplemental-metadata" suffix, e.g. "IMG.jpg.supplemental-metad.json": each length
+        // looked up (the first by name when several are there), not every json of the folder tried.
+        return (1..<supplemental.count).map { "\(name).\(supplemental.prefix($0))\(c).json" }
+            .filter { jsons[$0] != nil }.min()
     }
 
     private static func splitExt(_ name: String) -> (String, String) {
@@ -79,7 +94,7 @@ public enum SidecarLocator {
     }
 
     /// Strips ".json", a trailing "(k)" counter and a (possibly truncated) supplemental-metadata part.
-    private static func jsonStem(_ key: String) -> String {
+    fileprivate static func jsonStem(_ key: String) -> String {
         var s = String(key.dropLast(5))
         if let (base, _, ext) = splitCounter(s + ".x"), ext == ".x" { s = base }
         if let dot = s.lastIndex(of: ".") {

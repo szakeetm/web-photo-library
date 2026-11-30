@@ -7,7 +7,7 @@ import GRDB
 ///
 /// Today originals are files in the library and uploads folders on this Mac (`LocalOriginalStore`).
 /// A store can also keep them elsewhere (e.g. an rclone remote) and fetch them into a local cache on
-/// demand, which is why `original` may block: call it from a background job or `blocking { }`, never
+/// demand, which is why `original` may block: call it from a background job or `offCooperativePool { }`, never
 /// on the cooperative thread pool.
 public protocol OriginalStore: Sendable {
     /// The photo's or video's original as a local file, ready to read. Nil when it isn't available:
@@ -63,11 +63,8 @@ public struct LocalOriginalStore: OriginalStore {
     }
 
     public func original(id: String) throws -> URL? {
-        let bases = try Self.rootURLs(settings)
-        let rows = try db.writer.read { try FileRow.filter(Column("assetId") == id).order(Column("root"), Column("relPath")).fetchAll($0) }
-        for row in rows where !RemoteSources.isRemote(row.root) {
-            if let url = Self.unchanged(bases[row.root], row.relPath, size: row.size, mtime: row.mtime) { return url }
-        }
+        let rows = try fileRows(id)
+        if let url = Self.onMac(rows, try Self.rootURLs(settings)) { return url }
         // a remote source's copy: the files on this Mac are tried first
         for row in rows where RemoteSources.isRemote(row.root) {
             if let url = remote(row.root, row.relPath, size: row.size, mtime: row.mtime) { return url }
@@ -78,11 +75,8 @@ public struct LocalOriginalStore: OriginalStore {
     /// The remote source `original(id:)` would have to fetch the photo from first; nil when it is on
     /// this Mac already (or can't be had at all). Never fetches: lets clients say what they wait for.
     public func pendingFetch(id: String) throws -> RemoteSource? {
-        let bases = try Self.rootURLs(settings)
-        let rows = try db.writer.read { try FileRow.filter(Column("assetId") == id).order(Column("root"), Column("relPath")).fetchAll($0) }
-        for row in rows where !RemoteSources.isRemote(row.root) {
-            if Self.unchanged(bases[row.root], row.relPath, size: row.size, mtime: row.mtime) != nil { return nil }
-        }
+        let rows = try fileRows(id)
+        if Self.onMac(rows, try Self.rootURLs(settings)) != nil { return nil }
         guard let dataDir = db.directory else { return nil }
         var first: RemoteSource?
         for row in rows where RemoteSources.isRemote(row.root) {
@@ -108,7 +102,7 @@ public struct LocalOriginalStore: OriginalStore {
             }
             // an original is wanted when no copy of it is on this Mac already
             for (_, group) in Dictionary(grouping: rows.0, by: \.assetId) {
-                if group.contains(where: { !RemoteSources.isRemote($0.root) && Self.unchanged(bases[$0.root], $0.relPath, size: $0.size, mtime: $0.mtime) != nil }) { continue }
+                if Self.onMac(group, bases) != nil { continue }
                 let remote = group.filter { RemoteSources.isRemote($0.root) }
                 let mirrored = remote.map { (row: $0, url: RemoteSources.mirror($0.root, dataDir: dataDir).appendingPathComponent($0.relPath)) }
                 if mirrored.contains(where: { Self.matches($0.url, size: $0.row.size, mtime: $0.row.mtime) }) { continue }
@@ -168,6 +162,19 @@ public struct LocalOriginalStore: OriginalStore {
         let budget = (try? RemoteSources.cacheBytes(settings)) ?? Int64(RemoteSources.defaultCacheGB) * 1_000_000_000
         OriginalsCache.evict(dataDir: dataDir, budget: budget, keep: [url.path])
         return url
+    }
+
+    /// The photo's files (one per source it is in), in a stable order.
+    func fileRows(_ id: String) throws -> [FileRow] {
+        try db.writer.read { try FileRow.filter(Column("assetId") == id).order(Column("root"), Column("relPath")).fetchAll($0) }
+    }
+
+    /// The first of `rows` in a folder on this Mac (not a remote source's mirror) that is as scanned.
+    static func onMac(_ rows: [FileRow], _ bases: [String: URL]) -> URL? {
+        for row in rows where !RemoteSources.isRemote(row.root) {
+            if let url = unchanged(bases[row.root], row.relPath, size: row.size, mtime: row.mtime) { return url }
+        }
+        return nil
     }
 
     /// A fetched file is the one scanned: same size, and the same modification time (rclone keeps the

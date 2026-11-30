@@ -6,6 +6,7 @@
 <script lang="ts">
 	// Virtualised photo grid using window scrolling. Pinch (touch/trackpad) and ctrl+wheel change density.
 	import { onMount, tick } from 'svelte';
+	import { dialogOpen, forField } from '#lib/keys.ts';
 	import { layoutGrid, visibleRange, columnsFor, idAt, neighbour, type GridLayout, type Section } from '#lib/gridLayout.ts';
 	import Thumb from './Thumb.svelte';
 	import MonthJump from './MonthJump.svelte';
@@ -104,8 +105,7 @@
 		const onKey = (e: KeyboardEvent) => {
 			const dir = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as const)[e.key as 'ArrowLeft'];
 			if (!dir || e.metaKey || e.ctrlKey || e.altKey || selection?.explicit) return;
-			if ((e.target as HTMLElement).closest?.('input, select, textarea, [contenteditable]')) return;
-			if (document.querySelector('.viewer, [role=dialog], [role=alertdialog]')) return;
+			if (forField(e) || dialogOpen() || document.querySelector('.viewer')) return;
 			const from = selection?.cursor;
 			const next = from && layout.blocks.some((b) => b.kind === 'row' && b.items.includes(from))
 				? neighbour(layout.blocks, from, dir)

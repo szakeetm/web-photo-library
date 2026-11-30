@@ -99,6 +99,8 @@ public final class JobRunner: @unchecked Sendable {
     }
 
     public func cancel(id: Int64) {
+        // a finished job has nothing to stop (and would stay in the set for good)
+        guard let state = job(id: id)?.state, state == "queued" || state == "running" else { return }
         lock.lock(); cancelled.insert(id); lock.unlock()
     }
 
@@ -161,7 +163,19 @@ public final class JobRunner: @unchecked Sendable {
         }
     }
 
+    /// Finished jobs kept in the table (the newest), for the jobs list and their results.
+    static let keptJobs = 200
+
     private func run(id: Int64, kind: JobKind) {
+        defer {
+            lock.lock(); cancelled.remove(id); watcherScans.remove(id); lock.unlock()
+            _ = try? db.writer.write { d in
+                try d.execute(sql: """
+                    DELETE FROM job WHERE state NOT IN ('queued','running')
+                      AND id < (SELECT id FROM job ORDER BY id DESC LIMIT 1 OFFSET ?)
+                    """, arguments: [Self.keptJobs])
+            }
+        }
         if isCancelled(id) {
             update(id) { $0.state = "cancelled"; $0.endedAt = Date() }
             return
@@ -219,10 +233,12 @@ public final class JobRunner: @unchecked Sendable {
         let cancelled: @Sendable () -> Bool = { [self] in isCancelled(id) }
         switch kind {
         case .detectChanges, .reindex:
-            // The library must be readable; the uploads folder is optional and its problems are only reported.
+            // The library must be readable (or the job fails); other sources' problems are only reported.
             var total = ScanReport()
             var notes: [String] = []
             let target = job(id: id)?.target
+            // An unreadable library fails the job, once the other sources are scanned.
+            var libraryError: Error?
             for (name, url) in try roots() where target == nil || name == target {
                 if PhotosLibraries.isPhotos(name) {
                     // an Apple Photos library: its own photos' originals, their names and its albums
@@ -293,9 +309,15 @@ public final class JobRunner: @unchecked Sendable {
                     let note = "\(path) isn't readable (moved, or its drive isn't connected); its photos were left untouched."
                     notes.append(note)
                     try? settings.recordScan(SourceScan(root: name, report: nil, note: note))
+                } catch ScanError.rootUnreadable(let path) where name == Roots.library {
+                    // recorded, so its auto-refresh waits its interval instead of trying again every minute
+                    let e = ScanError.rootUnreadable(path)
+                    try? settings.recordScan(SourceScan(root: name, report: nil, note: e.description))
+                    libraryError = e
                 }
             }
-            let failures = kind == .detectChanges ? try generateDerivatives(id: id, isCancelled: cancelled) : []
+            // A targeted scan (the watcher's, a source's refresh) makes the images of that source only.
+            let failures = kind == .detectChanges ? try generateDerivatives(id: id, root: target, isCancelled: cancelled) : []
             let placed = try PlaceService(db: db).geocodePending()
             if placed > 0 { notes.append("\(placed) photo\(placed == 1 ? "" : "s") placed on the map.") }
             if kind == .detectChanges { enqueueFacesIfNeeded(); enqueueObjectsIfNeeded(); enqueueLiveAnalysisIfNeeded() }
@@ -303,6 +325,7 @@ public final class JobRunner: @unchecked Sendable {
                 notes.append("\(pending) Google Takeout album\(pending == 1 ? "" : "s") can be imported (Settings → Import Takeout albums).")
             }
             _ = try? db.writer.write { try ChangeLog.compact($0) }
+            if let libraryError { throw libraryError }
             return ([summary(total, renderFailures: failures)] + notes).joined(separator: "\n")
         case .rebuildCaches:
             try derivatives().clear()
@@ -644,15 +667,15 @@ public final class JobRunner: @unchecked Sendable {
 
     /// Preview + thumbnail (+ BlurHash) per photo, newest first, one decode of the original each.
     @discardableResult
-    private func generateDerivatives(id: Int64, isCancelled: @escaping @Sendable () -> Bool) throws -> [String] {
+    private func generateDerivatives(id: Int64, root: String? = nil, isCancelled: @escaping @Sendable () -> Bool) throws -> [String] {
         let bases = Dictionary(uniqueKeysWithValues: try roots())
         let store = derivatives()
         let rows = try db.writer.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT a.id, a.blurhash, a.editVersion, MIN(f.root || char(0) || f.relPath) AS loc, f.size, f.mtime
                 FROM asset a JOIN file f ON f.assetId = a.id
-                WHERE a.missingSince IS NULL GROUP BY a.id ORDER BY a.takenAt DESC
-                """)   // SQLite: the bare f.size, f.mtime come from the row MIN() picked
+                WHERE a.missingSince IS NULL AND (? IS NULL OR f.root = ?) GROUP BY a.id ORDER BY a.takenAt DESC
+                """, arguments: [root, root])   // SQLite: the bare f.size, f.mtime come from the row MIN() picked
         }
         typealias Item = (id: String, url: URL?, rel: String, hasBH: Bool, remote: Bool, edited: Bool, size: Int64, mtime: Double)
         let items: [Item] = rows.map { r in

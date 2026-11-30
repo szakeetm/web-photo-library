@@ -9,6 +9,7 @@
 	import { hint } from '#lib/hint.svelte.ts';
 	import { stillBatch } from '#lib/stillBatch.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
+	import { dialogOpen, forField } from '#lib/keys.ts';
 	import ActionBar from './ActionBar.svelte';
 	import Grid from './Grid.svelte';
 	import Viewer from './Viewer.svelte';
@@ -66,6 +67,31 @@
 	const filteredSize = $derived(!trash && gridView.enabled && videoFilter ? sizeLabel(summarize(ids.map((i) => app.byId.get(i)))) : '');
 	const open = $derived(page.state.viewer && ids.includes(page.state.viewer) ? page.state.viewer : null);
 
+	// The open photo left this list (unfavourited in Favourites, kept still under a Live filter, synced
+	// away…): its neighbour shows, or the viewer closes through history, so Back isn't left on a stale
+	// entry and the photo coming back (a failed request) doesn't reopen it.
+	let shownIds: string[] = [];
+	/** The viewer is closing (history.back() pending) for this photo: don't close twice. */
+	let closingFor: string | null = null;
+	function closeViewer() {
+		closingFor = page.state.viewer ?? null;
+		history.back();
+	}
+	$effect(() => {
+		const now = ids;
+		const before = shownIds;
+		shownIds = now;
+		const v = page.state.viewer;
+		if (!v) closingFor = null;
+		if (!v || v === closingFor || now.includes(v)) return;
+		const at = before.indexOf(v);
+		if (at < 0) return; // not in the list yet (the catalog still loading)
+		const left = new Set(now);
+		const next = before.slice(at + 1).find((i) => left.has(i)) ?? before.slice(0, at).findLast((i) => left.has(i));
+		if (next) replaceState('', { viewer: next });
+		else closeViewer();
+	});
+
 	// Desktop (Photos on the Mac): a click selects that photo; a click on the selected photo (so also a
 	// double-click) or Space opens it,
 	// ⌘/Ctrl-click adds and removes, shift-click selects a range; the action bar shows from two photos on.
@@ -116,13 +142,13 @@
 
 	$effect(() => {
 		const onKey = (e: KeyboardEvent) => {
-			if (open || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+			if (open || forField(e)) return;
 			if ((e.metaKey || e.ctrlKey) && e.key === 'a') {
 				e.preventDefault(); // not the page's text either
 				if (ids.length <= SELECT_ALL_MAX) selection.selectAll(ids);
 				else hint.show(selectAllRefused(ids.length));
 			} else if (e.key === 'Escape' && (selection.count || selection.explicit)) selection.clear();
-			else if (e.key === ' ' && !e.metaKey && !e.ctrlKey && !e.altKey && !document.querySelector('[role=dialog], [role=alertdialog]')) {
+			else if (e.key === ' ' && !e.metaKey && !e.ctrlKey && !e.altKey && !dialogOpen()) {
 				// one selected photo opens; several: nothing; none: Space scrolls the page
 				if (!selection.count) return;
 				e.preventDefault();
@@ -171,7 +197,7 @@
 	</div>
 {/if}
 {#if open}
-	<Viewer {ids} id={open} onChange={(id) => replaceState('', { viewer: id })} onClose={() => history.back()} {trash} />
+	<Viewer {ids} id={open} onChange={(id) => replaceState('', { viewer: id })} onClose={closeViewer} {trash} />
 {/if}
 
 <style>

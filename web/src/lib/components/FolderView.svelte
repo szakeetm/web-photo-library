@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { reveal } from '#lib/reveal.ts';
 	// Folder tree of one root (the read-only library, the uploads folder, or a source on an rclone remote).
-	import { isPhotosRoot, thumbUrl, type FolderNode, type RootName } from '#lib/api.ts';
+	import { isPhotosRoot, type FolderNode, type RootName } from '#lib/api.ts';
 	import { inFolders } from '#lib/assetIndex.ts';
 	import { Selection } from '#lib/selection.svelte.ts';
 	import TitleBar from './TitleBar.svelte';
 	import { app } from '#lib/state.svelte.ts';
 	import Icon from './Icon.svelte';
 	import PhotoBrowser from './PhotoBrowser.svelte';
+	import SelectButton from './SelectButton.svelte';
+	import FolderCard from './FolderCard.svelte';
+	import { FolderTree } from '#lib/folderTree.ts';
 	import DownloadBar from './DownloadBar.svelte';
 	import { net } from '#lib/net.svelte.ts';
 	import { formatBytes } from '#lib/video.ts';
@@ -25,22 +28,8 @@
 	);
 
 	// Total photos and a cover for each subfolder, including nested folders.
-	const childrenOf = $derived.by(() => {
-		const m = new Map<number, FolderNode[]>();
-		for (const f of app.folders) if (f.parentId != null) m.set(f.parentId, [...(m.get(f.parentId) ?? []), f]);
-		return m;
-	});
-	function total(f: FolderNode): number {
-		return f.count + (childrenOf.get(f.id) ?? []).reduce((n, c) => n + total(c), 0);
-	}
-	function cover(f: FolderNode): string | null {
-		if (f.coverId) return f.coverId;
-		for (const c of childrenOf.get(f.id) ?? []) {
-			const id = cover(c);
-			if (id) return id;
-		}
-		return null;
-	}
+	const tree = $derived(new FolderTree(app.folders));
+	const total = (f: FolderNode) => tree.total(f);
 
 	const photos = $derived(
 		!folder
@@ -86,18 +75,9 @@
 	const title = $derived(trail.length ? trail[trail.length - 1].name : rootTitle);
 	const totalPhotos = $derived(folder ? total(folder) : 0);
 	/** Size on disk, subfolders included (unknown from a server that doesn't send it). */
-	function totalBytes(f: FolderNode): number | undefined {
-		if (f.bytes == null) return undefined;
-		let n = f.bytes;
-		for (const c of childrenOf.get(f.id) ?? []) n += totalBytes(c) ?? 0;
-		return n;
-	}
-	const folderBytes = $derived(folder ? totalBytes(folder) : undefined);
+	const folderBytes = $derived(folder ? tree.bytes(folder) : undefined);
 	/** Videos, subfolders included. */
-	function totalVideos(f: FolderNode): number {
-		return (f.videos ?? 0) + (childrenOf.get(f.id) ?? []).reduce((n, c) => n + totalVideos(c), 0);
-	}
-	const folderVideos = $derived(folder ? totalVideos(folder) : 0);
+	const folderVideos = $derived(folder ? tree.videos(folder) : 0);
 	/** This folder's download, or the parent folder download that includes it. */
 	const pin = $derived(folder ? pins.folderPin(folder) : undefined);
 	const ownPin = $derived(!!folder && pin?.albumId === folderPinId(folder));
@@ -138,9 +118,7 @@
 	{/snippet}
 	{#snippet actions()}
 		{#if photos.length}
-			<button class="btn" onclick={() => (selection.active ? selection.clear() : selection.start())}>
-				{selection.active ? 'Cancel' : 'Select'}
-			</button>
+			<SelectButton {selection} />
 		{/if}
 		{#if folder && app.local}
 			<button class="icon-btn" onclick={() => reveal({ folder: folder.id })} title="Reveal in Finder" aria-label="Reveal in Finder"
@@ -188,33 +166,24 @@
 		</div>
 		<div class="folders">
 			{#each children as c (c.id)}
-				{@const cid = cover(c)}
-				{@const ca = cid ? app.byId.get(cid) : undefined}
 				{@const cp = pins.folderPin(c)}
-				{@const picked = pickedFolders.has(c.id)}
-				<a
-					class="card"
-					class:picked
-					class:dimmed={pickingFolders && total(c) === 0}
+				<FolderCard
+					coverId={tree.cover(c)}
+					name={c.name}
 					href={href(c.relPath)}
-					aria-current={picked ? 'true' : undefined}
+					count={total(c)}
+					picked={pickedFolders.has(c.id)}
+					dimmed={pickingFolders && total(c) === 0}
 					onclick={(e) => {
 						if (!pickingFolders) return;
 						e.preventDefault();
 						if (total(c) > 0) togglePickFolder(c.id);
 					}}
 				>
-					<div class="cover">
-						{#if ca}<img src={thumbUrl(ca.id, ca.ev, app.fmt)} alt="" loading="lazy" />{:else}<Icon name="folder" size={40} />{/if}
-					</div>
-					<div class="name">{c.name}</div>
-					<div class="count muted">
-						{total(c).toLocaleString()}
-						{#if cp}<span class="dl" title={pinStatus(cp, net.online)}
-								>· {cp.state === 'done' ? 'Downloaded' : `${Math.floor(pinProgress(cp) * 100)}%`}</span
-							>{/if}
-					</div>
-				</a>
+					{#if cp}<span class="dl" title={pinStatus(cp, net.online)}
+							>· {cp.state === 'done' ? 'Downloaded' : `${Math.floor(pinProgress(cp) * 100)}%`}</span
+						>{/if}
+				</FolderCard>
 			{/each}
 		</div>
 	{/if}
@@ -246,18 +215,6 @@
 			grid-template-columns: repeat(2, 1fr);
 		}
 	}
-	.card {
-		color: var(--fg);
-		min-width: 0;
-	}
-	.card.picked .cover {
-		outline: 3px solid var(--accent);
-		outline-offset: 2px;
-	}
-	.card.dimmed {
-		opacity: 0.35;
-		pointer-events: none;
-	}
 	.folders-head {
 		display: flex;
 		align-items: center;
@@ -272,32 +229,6 @@
 	.btn.small {
 		font-size: 13px;
 		padding: 4px 10px;
-	}
-	.cover {
-		aspect-ratio: 1;
-		border-radius: 10px;
-		overflow: hidden;
-		background: var(--bg-elevated);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: var(--fg-secondary);
-	}
-	.cover img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-	.name {
-		margin-top: 6px;
-		font-weight: 500;
-		font-size: 14px;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.count {
-		font-size: 13px;
 	}
 	.dl {
 		color: var(--accent);

@@ -2,6 +2,7 @@
 // a blob URL) replaces the whole app with iOS's file preview, which has no way back: the app has to
 // be force-quit. Opening the URL in a new window doesn't help either (same-origin pages open inside
 // the app). There, files go through the share sheet instead (Save Image/Video, Save to Files).
+import { readBody } from './http';
 
 /** An iPhone or iPad. iPadOS reports itself as a Mac, and a touch screen doesn't tell them apart
  * (touchscreen Macs exist), but -webkit-touch-callout is only in iOS's WebKit. */
@@ -61,16 +62,7 @@ export async function responseFile(
 		const blob = await res.blob();
 		return new File([blob], name, { type: blob.type || type });
 	}
-	const chunks: Uint8Array[] = [];
-	let received = 0;
-	const reader = res.body.getReader();
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		chunks.push(value);
-		received += value.byteLength;
-		onBytes(received);
-	}
+	const { chunks } = await readBody(res.body, onBytes);
 	await beforeJoin?.();
 	return new File(chunks as BlobPart[], name, { type });
 }

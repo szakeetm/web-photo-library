@@ -360,16 +360,15 @@ public final class VideoConversions: @unchecked Sendable {
             case .discard:
                 break
             case nil:
-                if r.forAll {
-                    done += 1
-                    if allList.isEmpty && promoted.isEmpty && runState == "running" { runState = "idle" }
-                }
+                if r.forAll { done += 1 }
             }
+            // after any job: the last "Convert all" one may have been removed (discarded) rather than done
+            if allList.isEmpty && promoted.isEmpty && runState == "running" { runState = "idle" }
             cond.unlock()
         }
     }
 
-    private struct Source { let url: URL; let width: Int; let height: Int; let hdr: Bool; let duration: Double }
+    private struct Source { let url: URL; let width: Int; let height: Int; let hdr: Bool; var pq = false; let duration: Double }
 
     /// Nil when there is nothing to do (already converted, gone, or a failed video asked for on demand).
     private func source(_ r: Running) throws -> Source? {
@@ -377,13 +376,15 @@ public final class VideoConversions: @unchecked Sendable {
         if r.job.motion {
             guard let url = try catalog.originals.motion(id: id) else { throw ConversionError("Motion clip not found") }
             guard let p = VideoProbe.probe(url: url) else { throw ConversionError("Unreadable motion clip") }
-            return Source(url: url, width: p.width, height: p.height, hdr: p.hdr, duration: p.duration)
+            return Source(url: url, width: p.width, height: p.height, hdr: p.hdr, pq: p.pq, duration: p.duration)
         }
         guard let a = try db.writer.read({ try Asset.fetchOne($0, key: id) }), a.kind == "video" else { return nil }
         // An H.264 copy is made for any video a browser asks one for (the route serves H.264 originals as they are).
         guard r.job.h264 || (a.servePlan == "preview" && (r.forAll || a.videoError == nil)) else { return nil }
         guard let url = try catalog.originals.original(id: id) else { throw ConversionError("Original file not found") }
-        return Source(url: url, width: a.width, height: a.height, hdr: a.videoHDR, duration: a.duration ?? 0)
+        // the catalog only knows "HDR": which transfer (HLG or PQ) is read from the file
+        let pq = a.videoHDR && VideoProbe.probe(url: url)?.pq == true
+        return Source(url: url, width: a.width, height: a.height, hdr: a.videoHDR, pq: pq, duration: a.duration ?? 0)
     }
 
     private struct ConversionError: Error { let message: String; init(_ m: String) { message = m } }
@@ -461,27 +462,15 @@ public final class VideoConversions: @unchecked Sendable {
         try? FileManager.default.removeItem(at: tmp)
         let p = Process()
         p.executableURL = ffmpeg
-        p.arguments = Self.arguments(source: src.url, output: tmp, width: src.width, height: src.height, hdr: src.hdr, h264: r.job.h264)
+        p.arguments = Self.arguments(source: src.url, output: tmp, width: src.width, height: src.height, hdr: src.hdr, pq: src.pq,
+                                     h264: r.job.h264)
         p.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         p.standardOutput = pipe
         let exited = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in exited.signal() }
-        let lastOutput = Stamp()
+        let alive = Stamp()
         let lines = LineBuffer()
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let data = h.availableData
-            guard !data.isEmpty else { h.readabilityHandler = nil; return }
-            lastOutput.touch()
-            for line in lines.append(data) {
-                guard let progress = Self.progress(line: line, duration: src.duration), let self else { continue }
-                self.cond.lock(); r.progress = progress; self.cond.unlock()
-            }
-        }
-        defer {
-            pipe.fileHandleForReading.readabilityHandler = nil
-            try? pipe.fileHandleForReading.close()
-        }
 
         onLaunch?()
         cond.lock()
@@ -500,18 +489,40 @@ public final class VideoConversions: @unchecked Sendable {
         }
         r.process = p
         cond.unlock()
-        lastOutput.touch()
+        alive.touch()
+
+        // The handle is read and closed only by its handler, at the end of the output (ffmpeg gone):
+        // closing it from here could pull it from under a read still running.
+        let drained = DispatchSemaphore(value: 0)
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            guard !data.isEmpty else {
+                h.readabilityHandler = nil
+                try? h.close()
+                drained.signal()
+                return
+            }
+            for line in lines.append(data) {
+                guard let us = Self.outTime(line: line) else { continue }
+                alive.encoded(us)
+                guard let progress = Self.progress(line: line, duration: src.duration), let self else { continue }
+                self.cond.lock(); r.progress = progress; self.cond.unlock()
+            }
+        }
 
         var stalled = false
         let tick = min(0.25, stallTimeout)
         while exited.wait(timeout: .now() + tick) == .timedOut {
-            if lastOutput.age >= stallTimeout {
+            alive.check(tmp)
+            if alive.age >= stallTimeout {
                 stalled = true
                 kill(p.processIdentifier, SIGKILL)
                 exited.wait()
                 break
             }
         }
+        // the last progress lines (and the end of the output) follow ffmpeg's exit closely
+        if drained.wait(timeout: .now() + 5) == .timedOut { pipe.fileHandleForReading.readabilityHandler = nil }
 
         cond.lock()
         r.process = nil

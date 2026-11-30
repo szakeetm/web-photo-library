@@ -120,18 +120,22 @@ public enum UploadPlacer {
         let dir = uploadsRoot.appendingPathComponent(dirRel, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let clean = sanitize(name)
-        let ext = (clean as NSString).pathExtension
-        let stem = (clean as NSString).deletingPathExtension
         lock.lock(); defer { lock.unlock() }
-        var candidate = clean
+        let candidate = freeName(sanitize(name), in: dir)
+        try FileManager.default.moveItem(at: temp, to: dir.appendingPathComponent(candidate))
+        return dirRel + "/" + candidate
+    }
+
+    /// `name`, or `name (2).ext`, `name (3).ext`… the first that isn't taken in `dir`.
+    static func freeName(_ name: String, in dir: URL) -> String {
+        let ext = (name as NSString).pathExtension, stem = (name as NSString).deletingPathExtension
+        var candidate = name
         var n = 2
         while FileManager.default.fileExists(atPath: dir.appendingPathComponent(candidate).path) {
             candidate = ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)"
             n += 1
         }
-        try FileManager.default.moveItem(at: temp, to: dir.appendingPathComponent(candidate))
-        return dirRel + "/" + candidate
+        return candidate
     }
 
     /// Last path component only, no slashes, leading dots or control characters.

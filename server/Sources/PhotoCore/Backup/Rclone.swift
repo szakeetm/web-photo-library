@@ -191,9 +191,10 @@ public struct Rclone: Sendable {
     }
 
     /// Every file under `path` (recursively), in one listing.
-    public func files(_ path: String) throws -> [RemoteFile] {
+    /// `isCancelled` stops a listing in progress (a big remote takes minutes to list).
+    public func files(_ path: String, isCancelled: (() -> Bool)? = nil) throws -> [RemoteFile] {
         struct E: Decodable { let Path: String; let Size: Int64; let ModTime: String }
-        let out = try run(["lsjson", "-R", "--files-only", "--no-mimetype", "--fast-list"] + Self.netFlags + [path])
+        let out = try run(["lsjson", "-R", "--files-only", "--no-mimetype", "--fast-list"] + Self.netFlags + [path], isCancelled: isCancelled)
         return try JSONDecoder().decode([E].self, from: out).compactMap { e in
             Self.date(e.ModTime).map { RemoteFile(path: e.Path, size: e.Size, mtime: $0) }
         }
@@ -221,12 +222,7 @@ public struct Rclone: Sendable {
         defer { try? FileManager.default.removeItem(at: list) }
         var onLine: ((String) -> Void)?
         if let copied {
-            onLine = { line in
-                // "2026/11/26 13:01:02 INFO  : Library/a.jpg: Copied (new)"
-                guard line.contains(": Copied ("), let r = line.range(of: "INFO  : ") else { return }
-                let rest = line[r.upperBound...]
-                copied(rest.range(of: ": Copied (").map { String(rest[..<$0.lowerBound]) } ?? String(rest))
-            }
+            onLine = { line in if let file = Self.copiedFile(line) { copied(file) } }
         }
         let args = ["copy", "-v", "--stats", "0", "--files-from-raw", list.path, "--transfers", String(transfers),
                     "--checkers", String(transfers), "--no-traverse"] + Self.netFlags + [from, to]
@@ -266,10 +262,7 @@ public struct Rclone: Sendable {
         let count = LockedBox(0)
         try run(["copy", "-v", "--transfers", String(transfers)] + Self.hiddenFilters + ["--stats", "0"]
                 + Self.netFlags + [from, to]) { line in
-            // "2026/11/26 13:01:02 INFO  : phone-uploads/a.jpg: Copied (new)"
-            guard line.contains(": Copied ("), let r = line.range(of: "INFO  : ") else { return }
-            let rest = line[r.upperBound...]
-            let file = rest.range(of: ": Copied (").map { String(rest[..<$0.lowerBound]) } ?? String(rest)
+            guard let file = Self.copiedFile(line) else { return }
             count.mutate { $0 += 1 }
             copied?(file)
         }
@@ -285,16 +278,21 @@ public struct Rclone: Sendable {
         let n = LockedBox((0, 0))
         try run(["sync", "-v", "--transfers", String(transfers)] + Self.hiddenFilters + ["--stats", "0"]
                 + Self.netFlags + [from, to]) { line in
-            guard let r = line.range(of: "INFO  : ") else { return }
-            let rest = line[r.upperBound...]
-            if let c = rest.range(of: ": Copied (") {
+            if let file = Self.copiedFile(line) {
                 n.mutate { $0.0 += 1 }
-                copied?(String(rest[..<c.lowerBound]))
-            } else if rest.hasSuffix(": Deleted") {
+                copied?(file)
+            } else if line.contains("INFO  : "), line.hasSuffix(": Deleted") {
                 n.mutate { $0.1 += 1 }
             }
         }
         return n.value
+    }
+
+    /// The file a `-v` log line says was copied: "2026/11/26 13:01:02 INFO  : Library/a.jpg: Copied (new)".
+    static func copiedFile(_ line: String) -> String? {
+        guard let r = line.range(of: "INFO  : ") else { return nil }
+        let rest = line[r.upperBound...]
+        return rest.range(of: ": Copied (").map { String(rest[..<$0.lowerBound]) }
     }
 
     /// Joins a remote folder and a name ("pcloud:" + "a" → "pcloud:a", "pcloud:x" + "a" → "pcloud:x/a").
@@ -307,7 +305,8 @@ public struct Rclone: Sendable {
 public final class LockedBox<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var v: T
-    init(_ v: T) { self.v = v }
-    var value: T { lock.lock(); defer { lock.unlock() }; return v }
-    func mutate(_ f: (inout T) -> Void) { lock.lock(); f(&v); lock.unlock() }
+    public init(_ v: T) { self.v = v }
+    public var value: T { lock.lock(); defer { lock.unlock() }; return v }
+    public func set(_ n: T) { lock.lock(); v = n; lock.unlock() }
+    public func mutate(_ f: (inout T) -> Void) { lock.lock(); f(&v); lock.unlock() }
 }

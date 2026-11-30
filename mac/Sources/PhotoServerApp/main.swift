@@ -41,6 +41,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await start()
             // At login, just run the server quietly; when opened by hand, show the photos.
             if !launchedAtLogin, state == .running || state == .external { openPhotos() }
+            await watch()
+        }
+    }
+
+    /// Looks in every 10 s on the states nothing else follows: our server that was slow to start may
+    /// answer by now; a server we only use may have gone, and then we start our own.
+    private func watch() async {
+        var externalMisses = 0
+        while !quitting {
+            try? await Task.sleep(for: .seconds(10))
+            switch state {
+            case .stopped:
+                if let server, server.isRunning, await Self.healthy() { state = .running }
+            case .external:
+                // a few misses in a row: not a restart (or a deploy) that takes a moment
+                externalMisses = await Self.healthy() ? 0 : externalMisses + 1
+                if externalMisses >= 3, server == nil, !quitting {
+                    externalMisses = 0
+                    await start()
+                }
+            case .starting, .running:
+                externalMisses = 0
+            }
         }
     }
 

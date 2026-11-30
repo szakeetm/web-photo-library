@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Settings → Server: the running job, recent jobs, and importing Takeout albums.
-	import { api, type Job } from '#lib/api.ts';
+	import type { Job } from '#lib/api.ts';
 	import { isoDateTime } from '#lib/dates.ts';
 	import TakeoutImportSheet from '#lib/components/TakeoutImportSheet.svelte';
 	import type { SettingsPage } from './settingsPage.svelte.ts';
@@ -29,7 +29,7 @@
 						>{current.state === 'queued' ? 'Waiting…' : phaseLabel(current.phase)}
 						{#if current.total}· {current.progress} / {current.total}{/if}</span
 					>
-					<button class="btn" onclick={() => current && api.cancelJob(current.id)}>Cancel</button>
+					<button class="btn" onclick={() => current && page.stopJob(current.id)}>Cancel</button>
 				</div>
 				<div class="bar"><div style="width: {pct(current)}%"></div></div>
 			</div>

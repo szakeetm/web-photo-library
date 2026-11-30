@@ -159,18 +159,24 @@ export class EditRenderer {
 	}
 
 	async readTexture(tex: GPUTexture, w: number, h: number) {
-		const bytesPerRow = Math.ceil((w * 4) / 256) * 256;
+		return new Uint8Array(await this.readBack(tex, w, h, 4));
+	}
+
+	/** Copies a texture's pixels to the CPU, rows packed tight (the GPU pads them to 256 bytes). */
+	private async readBack(tex: GPUTexture, w: number, h: number, bytesPerPixel: number): Promise<ArrayBuffer> {
+		const row = w * bytesPerPixel;
+		const bytesPerRow = Math.ceil(row / 256) * 256;
 		const buf = this.device.createBuffer({ size: bytesPerRow * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
 		const enc = this.device.createCommandEncoder();
 		enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow }, [w, h]);
 		this.device.queue.submit([enc.finish()]);
 		await buf.mapAsync(GPUMapMode.READ);
 		const src = new Uint8Array(buf.getMappedRange());
-		const out = new Uint8Array(w * h * 4);
-		for (let y = 0; y < h; y++) out.set(src.subarray(y * bytesPerRow, y * bytesPerRow + w * 4), y * w * 4);
+		const out = new Uint8Array(row * h);
+		for (let y = 0; y < h; y++) out.set(src.subarray(y * bytesPerRow, y * bytesPerRow + row), y * row);
 		buf.unmap();
 		buf.destroy();
-		return out;
+		return out.buffer;
 	}
 
 	/** Renders the HDR rendition and reads it back (RGBA half floats as raw bits, extended Display P3). */
@@ -178,19 +184,9 @@ export class EditRenderer {
 		const { w, h } = this.outputSize(recipe);
 		const tex = this.device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
 		this.render(recipe, tex, true);
-		const bytesPerRow = Math.ceil((w * 8) / 256) * 256;
-		const buf = this.device.createBuffer({ size: bytesPerRow * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-		const enc = this.device.createCommandEncoder();
-		enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow }, [w, h]);
-		this.device.queue.submit([enc.finish()]);
-		await buf.mapAsync(GPUMapMode.READ);
-		const src = new Uint16Array(buf.getMappedRange());
-		const out = new Uint16Array(w * h * 4);
-		for (let y = 0; y < h; y++) out.set(src.subarray((y * bytesPerRow) / 2, (y * bytesPerRow) / 2 + w * 4), y * w * 4);
-		buf.unmap();
-		buf.destroy();
+		const data = new Uint16Array(await this.readBack(tex, w, h, 8));
 		tex.destroy();
-		return { data: out, width: w, height: h };
+		return { data, width: w, height: h };
 	}
 
 	destroy() {

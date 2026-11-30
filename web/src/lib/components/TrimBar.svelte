@@ -48,8 +48,9 @@
 	function move(e: PointerEvent) {
 		if (!dragging) return;
 		const t = timeAt(e);
-		if (dragging === 'start') start = Math.min(t, end - MIN);
-		else end = Math.max(t, start + MIN);
+		// clamped: on a clip shorter than MIN the other handle's limit lies outside it
+		if (dragging === 'start') start = Math.max(0, Math.min(t, end - MIN));
+		else end = Math.min(duration, Math.max(t, start + MIN));
 		onSeek(dragging === 'start' ? start : end);
 	}
 
@@ -64,8 +65,8 @@
 		if (!d) return;
 		e.preventDefault();
 		e.stopPropagation();
-		if (which === 'start') start = Math.min(Math.max(0, start + d), end - MIN);
-		else end = Math.max(Math.min(duration, end + d), start + MIN);
+		if (which === 'start') start = Math.max(0, Math.min(start + d, end - MIN));
+		else end = Math.min(duration, Math.max(end + d, start + MIN));
 		onSeek(which === 'start' ? start : end);
 	}
 

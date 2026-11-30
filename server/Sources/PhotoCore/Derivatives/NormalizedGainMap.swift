@@ -126,7 +126,7 @@ extension HDRMetadata {
         let maps = GainMap.all(in: src)
         guard !maps.isEmpty else { return .none }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] ?? [:]
-        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber).flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
+        let orientation = CGImagePropertyOrientation(properties: props)
         let geometry = recipe.geometryOnly
         let out = try maps.compactMap { map -> GainMap? in
             guard let oriented = map.transformed(orientation: orientation, scale: 1, context: GainMap.context),

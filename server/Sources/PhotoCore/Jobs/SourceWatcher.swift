@@ -126,7 +126,10 @@ public final class SourceWatcher: @unchecked Sendable {
             guard stat(path, &st) == 0 else { continue }
             keep.insert(root)
             if let w = watches[root], w.path == path, w.device == st.st_dev { continue }
-            if let w = watches[root] { stop(w) }
+            if let w = watches[root] {
+                stop(w)
+                watches[root] = nil  // released: if the new stream fails to start, it mustn't be stopped again
+            }
             start(root: root, path: path, photos: PhotosLibraries.isPhotos(root), device: st.st_dev)
         }
         for (root, w) in watches where !keep.contains(root) {

@@ -8,6 +8,7 @@ public struct VideoProbeResult: Sendable, Equatable {
     public var duration: Double
     public var codec: String         // "h264" | "hevc" | "vp9" | ...
     public var hdr: Bool             // HLG or PQ transfer
+    public var pq = false            // the HDR transfer is PQ (SMPTE ST 2084), not HLG
     public var takenAt: Date?
     public var tzOffset: Int?        // seconds east of UTC
     public var lat: Double?
@@ -99,13 +100,12 @@ public enum VideoProbe {
         let duration = try await asset.load(.duration).seconds
 
         let codec = codecName(CMFormatDescriptionGetMediaSubType(desc))
-        var hdr = false
-        if let tf = CMFormatDescriptionGetExtension(desc, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String {
-            hdr = tf == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String)
-                || tf == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
-        }
+        let tf = CMFormatDescriptionGetExtension(desc, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+        let pq = tf == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
+        let hdr = pq || tf == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String)
 
         var r = VideoProbeResult(width: w, height: h, duration: duration.isFinite ? duration : 0, codec: codec, hdr: hdr)
+        r.pq = pq
         let items = try await asset.load(.metadata)
         func string(_ id: AVMetadataIdentifier) async -> String? {
             guard let item = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: id).first else { return nil }
@@ -171,6 +171,7 @@ public enum VideoProbe {
         var r = VideoProbeResult(
             width: swap ? ph : pw, height: swap ? pw : ph, duration: duration,
             codec: (v["codec_name"] as? String) ?? "", hdr: transfer == "arib-std-b67" || transfer == "smpte2084")
+        r.pq = transfer == "smpte2084"
         r.contentId = tags["com.apple.quicktime.content.identifier"]
         r.make = tags["com.apple.quicktime.make"]
         r.model = tags["com.apple.quicktime.model"]

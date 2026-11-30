@@ -25,13 +25,12 @@ enum FaceClustering {
 
         // Merge groups of different chunks whose centres match.
         let centres = groups.map { centre(of: $0.members.map { vectors[$0] }, dim: dim) }
-        var parent = Array(0..<groups.count)
-        func find(_ x: Int) -> Int { var x = x; while parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
+        var sets = UnionFind(groups.count)
         forEachPair(centres, centres, dim: dim, threshold: threshold, upperOnly: true) { i, j in
-            if groups[i].chunk != groups[j].chunk { parent[find(i)] = find(j) }
+            if groups[i].chunk != groups[j].chunk { sets.union(i, j) }
         }
         var merged: [Int: [Int]] = [:]
-        for (g, grp) in groups.enumerated() { merged[find(g), default: []] += grp.members }
+        for (g, grp) in groups.enumerated() { merged[sets.find(g), default: []] += grp.members }
         var result = Array(merged.values)
 
         // Leftover faces join the merged group they match best.

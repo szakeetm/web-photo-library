@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { focusTrap } from '#lib/focusTrap.ts';
+	import { modal } from '#lib/focusTrap.ts';
 	// Turning folders into albums: one album per folder, with the folder's photos (subfolders included),
 	// named after the folder unless the name is changed here.
 	import { onMount } from 'svelte';
@@ -13,17 +13,14 @@
 	let rows = $state(folders.map((f) => ({ folder: f, name: f.name, ids: folderAssetIds(f, app.folders, app.index) })));
 	let busy = $state(false);
 	let error = $state('');
+	/** Albums made so far (an earlier OK may have made some before failing). */
+	let made = 0;
 	const valid = $derived(rows.every((r) => r.name.trim()));
 
 	let first: HTMLInputElement | undefined = $state();
 	onMount(() => {
 		first?.focus();
 		first?.select();
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape' && !busy) onCancel();
-		};
-		window.addEventListener('keydown', onKey);
-		return () => window.removeEventListener('keydown', onKey);
 	});
 
 	async function ok() {
@@ -32,12 +29,16 @@
 		error = '';
 		let created = 0;
 		try {
-			for (const r of rows) {
+			// each album made leaves the list, so OK after a failure doesn't make it again
+			while (rows.length) {
+				const r = rows[0];
 				await api.createAlbum(r.name.trim(), r.ids);
+				rows = rows.slice(1);
 				created++;
+				made++;
 			}
 			await app.reload();
-			onDone(created);
+			onDone(made);
 		} catch (e) {
 			error = `${created ? `${created} album${created === 1 ? '' : 's'} created, then: ` : ''}${(e as Error).message}`;
 			if (created) await app.reload();
@@ -48,7 +49,7 @@
 </script>
 
 <div class="scrim" role="presentation" onclick={() => !busy && onCancel()}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="f2a-title" {@attach focusTrap}>
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="f2a-title" {@attach modal(() => !busy && onCancel())}>
 <form
 	onsubmit={(e) => {
 		e.preventDefault();

@@ -20,7 +20,18 @@ public struct DateChange: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         shift = try c.decodeIfPresent(Double.self, forKey: .shift) ?? 0
-        setTo = try c.decodeIfPresent(String.self, forKey: .setTo).flatMap { ISO8601DateFormatter().date(from: $0) }
+        // ISO 8601, with or without fractional seconds (JavaScript's toISOString has them); anything
+        // else is refused rather than read as "no new date", which would apply only the shift
+        if let s = try c.decodeIfPresent(String.self, forKey: .setTo) {
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            guard let d = ISO8601DateFormatter().date(from: s) ?? fractional.date(from: s) else {
+                throw DecodingError.dataCorruptedError(forKey: .setTo, in: c, debugDescription: "Not an ISO 8601 date: \(s)")
+            }
+            setTo = d
+        } else {
+            setTo = nil
+        }
         tzOffset = try c.decodeIfPresent(Int.self, forKey: .tzOffset)
         keepWallClock = try c.decodeIfPresent(Bool.self, forKey: .keepWallClock) ?? false
     }

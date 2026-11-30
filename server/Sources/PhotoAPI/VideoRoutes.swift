@@ -58,14 +58,14 @@ extension APIRoutes {
         }
 
         api.get("assets/:id/video/status") { req, ctx in
-            guard let id = validId(ctx), try services.catalog.kind(id: id) == "video" else { throw HTTPError(.notFound) }
-            let plan = try services.catalog.record(id: id)?.servePlan
+            guard let id = validId(ctx), let asset = try services.catalog.record(id: id), asset.kind == "video" else { throw HTTPError(.notFound) }
+            let plan = asset.servePlan
             let preview = videos.previewURL(id: id)
             let converted = plan == "preview" && FileManager.default.fileExists(atPath: preview.path)
             var info: FileInfo? = nil
             if converted, req.uri.queryParameters.get("info") == "1" {
                 let size = ((try? FileManager.default.attributesOfItem(atPath: preview.path)[.size]) as? NSNumber)?.int64Value ?? 0
-                if let p = try await blocking({ VideoProbe.probe(url: preview) }) {
+                if let p = try await offCooperativePool({ VideoProbe.probe(url: preview) }) {
                     info = FileInfo(codec: p.codec, w: p.width, h: p.height, size: size)
                 }
             }
@@ -135,14 +135,14 @@ extension APIRoutes {
         api.put("assets/:id/trim") { req, ctx in
             guard let id = validId(ctx), let body = try? await req.decode(as: TrimBody.self, context: ctx) else { throw HTTPError(.badRequest) }
             return try await trimCall {
-                try await blocking { try trims.set(id: id, start: body.start, end: body.end) }
+                try await offCooperativePool { try trims.set(id: id, start: body.start, end: body.end) }
                 guard let a = try services.catalog.catalogAsset(id: id) else { throw HTTPError(.notFound) }
                 return try json(TrimmedAsset(asset: a))
             }
         }
         api.delete("assets/:id/trim") { _, ctx in
             guard let id = validId(ctx) else { throw HTTPError(.notFound) }
-            try await blocking { try trims.revert(id: id) }
+            try await offCooperativePool { try trims.revert(id: id) }
             guard let a = try services.catalog.catalogAsset(id: id) else { throw HTTPError(.notFound) }
             return try json(TrimmedAsset(asset: a))
         }
@@ -167,7 +167,7 @@ extension APIRoutes {
                                           creationDate: record.takenAt.addingTimeInterval(start), tzOffset: record.tzOffset,
                                           ffmpeg: services.ffmpeg)
                 let name = source.deletingPathExtension().lastPathComponent + " (trimmed)." + ext
-                let asset = try await blocking {
+                let asset = try await offCooperativePool {
                     let rel = try UploadPlacer.place(temp: temp, uploadsRoot: root, source: .edited, name: name,
                                                      takenAt: record.takenAt, tzOffset: record.tzOffset)
                     let id = try LibraryScanner(db: services.db, root: root, rootName: Roots.uploads).indexFile(relPath: rel)
@@ -200,12 +200,12 @@ extension APIRoutes {
                                           extraHeaders: [.cacheControl: "private, max-age=86400"])
         }
 
-        api.get("videos") { _, _ in try json(try await blocking { videos.allState() }) }
+        api.get("videos") { _, _ in try json(try await offCooperativePool { videos.allState() }) }
         api.post("videos/convert-all") { _, _ in
-            try json(try await blocking { videos.startAll(); return videos.allState() })
+            try json(try await offCooperativePool { videos.startAll(); return videos.allState() })
         }
         api.post("videos/pause") { _, _ in
-            try json(try await blocking { videos.pause(); return videos.allState() })
+            try json(try await offCooperativePool { videos.pause(); return videos.allState() })
         }
         // How long unplayed conversions are kept (1, 7 or 30 days; null = forever). Applied at once.
         struct CacheBody: Decodable { let keepDays: Int? }
@@ -213,7 +213,7 @@ extension APIRoutes {
             guard let body = try? await req.decode(as: CacheBody.self, context: ctx),
                   body.keepDays.map({ [1, 7, 30, 90].contains($0) }) ?? true
             else { throw HTTPError(.badRequest) }
-            return try json(try await blocking {
+            return try json(try await offCooperativePool {
                 try services.settings.set(.videoCacheDays, body.keepDays)
                 if let days = body.keepDays { videos.cleanUp(olderThanDays: days) }
                 return videos.allState()

@@ -106,10 +106,28 @@ export const httpTransport: Transport = {
 			xhr.open('POST', `/api/uploads?${params}`);
 			xhr.setRequestHeader('X-Client-API-Version', String(CLIENT_API_VERSION));
 			xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-			xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+			// A connection that stops moving (the phone left Wi-Fi) never errors by itself: without
+			// this the queue would wait on it for good.
+			let stall: ReturnType<typeof setTimeout> | undefined;
+			const alive = () => {
+				clearTimeout(stall);
+				stall = setTimeout(() => xhr.abort(), STALL_MS);
+			};
+			xhr.upload.onprogress = (e) => {
+				alive();
+				if (e.lengthComputable) onProgress(e.loaded / e.total);
+			};
+			xhr.onloadend = () => clearTimeout(stall);
+			xhr.onabort = () => reject(new Error('The upload stopped responding'));
 			xhr.onload = () => {
 				if (xhr.status >= 200 && xhr.status < 300) {
-					resolve({ duplicate: !!JSON.parse(xhr.responseText).duplicate });
+					let duplicate = false;
+					try {
+						duplicate = !!JSON.parse(xhr.responseText).duplicate;
+					} catch {
+						return reject(new Error('Unexpected answer from the server'));
+					}
+					resolve({ duplicate });
 				} else {
 					let msg = xhr.statusText;
 					try {
@@ -121,12 +139,15 @@ export const httpTransport: Transport = {
 				}
 			};
 			xhr.onerror = () => reject(new Error('Network error'));
+			alive();
 			xhr.send(file);
 		});
 	}
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** An upload with no progress for this long is given up (and tried again). */
+const STALL_MS = 120_000;
 
 export class UploadQueue {
 	items = $state<UploadItem[]>([]);
@@ -137,7 +158,10 @@ export class UploadQueue {
 	onUploaded?: () => void;
 	/** Called when the server says this app must update (426); the queue pauses, nothing is lost. */
 	onUpdateRequired?: () => void;
-	/** While this returns true (e.g. an app update is pending) nothing is uploaded. */
+	/** Called after an upload failed in a way worth retrying (to find out whether the server is reachable). */
+	onFailure?: () => unknown;
+	/** While this returns true (an app update is pending, the server is unreachable) nothing is
+	 *  uploaded; `wake` continues afterwards. */
 	blocked: () => boolean = () => false;
 
 	constructor(
@@ -175,6 +199,11 @@ export class UploadQueue {
 
 	retryFailed() {
 		for (const i of this.items) if (i.status === 'failed') this.set(i.id, { status: 'queued', error: undefined, progress: 0 });
+		this.kick();
+	}
+
+	/** Carries on with what is queued (after `blocked` stopped being true). */
+	wake() {
 		this.kick();
 	}
 
@@ -236,6 +265,12 @@ export class UploadQueue {
 				}
 				// Only these mean "this file will never be accepted"; anything else is worth retrying.
 				const permanent = e instanceof UploadHttpError && [400, 403, 413, 415].includes(e.status);
+				if (!permanent) await this.onFailure?.();
+				if (!permanent && this.blocked()) {
+					// the server went away: this file and the rest wait for it instead of failing in turn
+					this.set(item.id, { status: 'queued', progress: 0 });
+					return 'stop';
+				}
 				if (permanent || attempt >= attempts) {
 					this.set(item.id, { status: 'failed', error: (e as Error).message });
 					// a rejected file will never succeed; a network failure is kept so it resumes next launch

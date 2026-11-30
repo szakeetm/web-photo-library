@@ -1,4 +1,5 @@
 import { app } from './state.svelte.ts';
+import { net } from './net.svelte.ts';
 import { IndexedDBStore, MemoryStore, UploadQueue, httpTransport, type UploadSource } from './uploads.svelte.ts';
 
 /** The app-wide upload queue (browser only). */
@@ -7,7 +8,9 @@ export const uploads = new UploadQueue(
 	typeof indexedDB === 'undefined' ? new MemoryStore() : new IndexedDBStore()
 );
 
-uploads.blocked = () => app.updateRequired;
+uploads.blocked = () => app.updateRequired || !net.online;
+uploads.onFailure = () => net.check().catch(() => {});
+net.onReconnect(() => uploads.wake());
 uploads.onUpdateRequired = () => (app.updateRequired = true);
 
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;

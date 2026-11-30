@@ -286,6 +286,42 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test func macPathsAreOnlyForDevicesThatMayBrowse() async throws {
+        let e = try env()
+        let away: HTTPFields = [HTTPField.Name("X-Forwarded-For")!: "100.64.0.9"]
+        let elsewhere = FileManager.default.temporaryDirectory.path
+        try await e.app.test(.router) { client in
+            let posts: [(String, HTTPRequest.Method, String)] = [
+                ("/api/settings", .put, #"{"libraryPath":"\#(elsewhere)"}"#),
+                ("/api/settings", .put, #"{"uploadsPath":"\#(elsewhere)/up"}"#),
+                ("/api/data/move", .post, #"{"path":"\#(elsewhere)/data"}"#),
+                ("/api/local-folders", .post, #"{"path":"\#(elsewhere)"}"#),
+                ("/api/photos-libraries", .post, #"{"path":"\#(elsewhere)/x.photoslibrary"}"#),
+                ("/api/rclone/folders", .post, #"{"path":"\#(elsewhere)/new"}"#),
+                ("/api/library-folder", .put, #"{"path":"\#(elsewhere)"}"#),
+            ]
+            for (uri, method, body) in posts {
+                try await client.execute(uri: uri, method: method, headers: away, body: ByteBuffer(string: body)) { res in
+                    #expect(res.status == .forbidden, "\(uri)")
+                }
+            }
+            try await client.execute(uri: "/api/backup/inspect?location=\(elsewhere)", method: .get, headers: away) { res in
+                #expect(res.status == .forbidden)
+            }
+            // a folder on this Mac never becomes a remote source, from any device
+            try await client.execute(uri: "/api/sources", method: .post, body: ByteBuffer(string: #"{"path":"\#(elsewhere)"}"#)) { res in
+                #expect(res.status == .badRequest)
+            }
+            // the same request from this Mac goes through
+            try await client.execute(uri: "/api/settings", method: .put, body: ByteBuffer(string: #"{"ownerLogin":""}"#)) { res in
+                #expect(res.status == .ok)
+            }
+        }
+        #expect(try e.services.settings.get(.libraryPath) == e.root.path)
+        #expect(try e.services.settings.get(.uploadsPath) == nil)
+        #expect(try LocalFolders.all(e.services.settings).isEmpty)
+    }
+
     @Test func onDemandRenderLimiterCapsConcurrency() async throws {
         let limiter = AsyncLimiter(limit: 2)
         let peak = PeakCounter()

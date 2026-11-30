@@ -20,6 +20,7 @@
 	import CropOverlay from './CropOverlay.svelte';
 	import CurveEditor from './CurveEditor.svelte';
 	import { isoDateTime } from '#lib/dates.ts';
+	import { clampPan, pinch as pinchView, zoomAt, type View } from '#lib/zoom.ts';
 
 	let { asset, onClose }: { asset: CatalogAsset; onClose: (saved: boolean) => void } = $props();
 
@@ -368,7 +369,10 @@
 
 	function onKey(e: KeyboardEvent) {
 		const target = e.target as HTMLElement;
-		if (target.closest('input, select, textarea')) return;
+		// A slider keeps the focus after a drag: only the keys that move it are its own.
+		const slider = target instanceof HTMLInputElement && target.type === 'range';
+		const sliderKey = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key);
+		if (target.closest('input, select, textarea') && !(slider && !sliderKey)) return;
 		const mod = e.metaKey || e.ctrlKey;
 		if (mod && e.key.toLowerCase() === 'z') {
 			e.preventDefault();
@@ -415,38 +419,36 @@
 	let zoom = $state(1);
 	let pan = $state({ x: 0, y: 0 });
 	const pointers = new Map<number, { x: number; y: number }>();
-	let pinch: { d: number; z: number; ux: number; uy: number } | null = null;
+	let pinch: (View & { cx: number; cy: number; dist: number }) | null = null;
 	let drag: { x: number; y: number; px: number; py: number } | null = null;
 	/** The finger down now, while it may still be a tap (short, not moved, alone). */
 	let tap: { id: number; x: number; y: number; t: number } | null = null;
 	/** The last tap, for double-taps. */
 	let lastTap: { x: number; y: number; t: number } | null = null;
-	const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-	/** The stage's centre: the unzoomed photo's centre (it is centred in the stage). */
-	function centre() {
+	// The viewer's maths (zoom.ts), with the unzoomed photo as the viewport: it is centred in the
+	// stage, and a zoomed photo can't be moved past its edges.
+	const view = (): View => ({ scale: zoom, tx: pan.x, ty: pan.y });
+	function setView(v: View) {
+		zoom = v.scale;
+		pan = { x: v.tx, y: v.ty };
+	}
+	/** A screen point in the photo's viewport coordinates. */
+	function local(x: number, y: number) {
 		const r = stage!.getBoundingClientRect();
-		return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+		return { x: x - r.left - r.width / 2 + display.w / 2, y: y - r.top - r.height / 2 + display.h / 2 };
 	}
-	function setZoom(z: number, x: number, y: number) {
-		zoom = clamp(z, 1, MAX_ZOOM);
-		const mx = (display.w * (zoom - 1)) / 2;
-		const my = (display.h * (zoom - 1)) / 2;
-		pan = zoom === 1 ? { x: 0, y: 0 } : { x: clamp(x, -mx, mx), y: clamp(y, -my, my) };
-	}
+	const resetZoom = () => setView({ scale: 1, tx: 0, ty: 0 });
 	/** Zooms to `z` keeping the photo point under the screen point (px, py) where it is. */
 	function zoomAround(z: number, px: number, py: number) {
-		const c = centre();
-		const ux = (px - c.x - pan.x) / zoom;
-		const uy = (py - c.y - pan.y) / zoom;
-		const nz = clamp(z, 1, MAX_ZOOM);
-		setZoom(nz, px - c.x - ux * nz, py - c.y - uy * nz);
+		const p = local(px, py);
+		setView(zoomAt(view(), z, p.x, p.y, display, display.w, display.h, MAX_ZOOM));
 	}
 	// cropping, rotating or a new size: back to the whole photo
 	$effect(() => {
 		void display.w;
 		void display.h;
 		void mode;
-		untrack(() => setZoom(1, 0, 0));
+		untrack(resetZoom);
 	});
 	const twoPoints = () => [...pointers.values()].slice(0, 2);
 	function zoomDown(e: PointerEvent): boolean {
@@ -457,9 +459,8 @@
 			holdEnd();
 			tap = null; // a pinch, not a tap
 			const [a, b] = twoPoints();
-			const c = centre();
-			const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-			pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: zoom, ux: (mx - c.x - pan.x) / zoom, uy: (my - c.y - pan.y) / zoom };
+			const m = local((a.x + b.x) / 2, (a.y + b.y) / 2);
+			pinch = { ...view(), cx: m.x, cy: m.y, dist: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
 			drag = null;
 			return true;
 		}
@@ -474,18 +475,23 @@
 	}
 	function zoomMove(e: PointerEvent): boolean {
 		if (!pointers.has(e.pointerId)) return false;
+		if (e.pointerType === 'mouse' && e.buttons === 0) {
+			// released outside the photo (over the panel): that pointerup never came here
+			pointers.delete(e.pointerId);
+			drag = null;
+			tap = null;
+			return false;
+		}
 		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 		if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) tap = null;
 		if (pinch && pointers.size >= 2) {
 			const [a, b] = twoPoints();
-			const c = centre();
-			const z = clamp(pinch.z * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d), 1, MAX_ZOOM);
-			const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-			setZoom(z, mx - c.x - pinch.ux * z, my - c.y - pinch.uy * z);
+			const m = local((a.x + b.x) / 2, (a.y + b.y) / 2);
+			setView(pinchView(pinch, m, Math.hypot(a.x - b.x, a.y - b.y), display, display.w, display.h, MAX_ZOOM));
 			return true;
 		}
 		if (drag) {
-			setZoom(zoom, drag.px + e.clientX - drag.x, drag.py + e.clientY - drag.y);
+			setView(clampPan({ scale: zoom, tx: drag.px + e.clientX - drag.x, ty: drag.py + e.clientY - drag.y }, display, display.w, display.h));
 			return true;
 		}
 		return false;
@@ -499,7 +505,7 @@
 			if (lastTap && now - lastTap.t < 350 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 30) {
 				lastTap = null;
 				holdEnd();
-				if (zoom > 1) setZoom(1, 0, 0);
+				if (zoom > 1) resetZoom();
 				else zoomAround(2.5, tap.x, tap.y);
 			} else lastTap = { x: tap.x, y: tap.y, t: now };
 		}

@@ -1,30 +1,17 @@
 <script lang="ts">
 	// The Folders page: a section per source (the library folder, more folders on the Mac, Apple Photos
 	// libraries, rclone folders), each with its top-level folders.
-	import { thumbUrl, type FolderNode } from '#lib/api.ts';
+	import type { FolderNode } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { folderHref, isFlat, kindIcon, kindLabel, sources } from '#lib/sources.ts';
 	import TitleBar from './TitleBar.svelte';
 	import Icon from './Icon.svelte';
+	import FolderCard from './FolderCard.svelte';
+	import { FolderTree } from '#lib/folderTree.ts';
 
 	const list = $derived(sources(app.folders));
-	const childrenOf = $derived.by(() => {
-		const m = new Map<number, FolderNode[]>();
-		for (const f of app.folders) if (f.parentId != null) m.set(f.parentId, [...(m.get(f.parentId) ?? []), f]);
-		for (const l of m.values()) l.sort((a, b) => a.name.localeCompare(b.name));
-		return m;
-	});
-	function total(f: FolderNode): number {
-		return f.count + (childrenOf.get(f.id) ?? []).reduce((n, c) => n + total(c), 0);
-	}
-	function cover(f: FolderNode): string | null {
-		if (f.coverId) return f.coverId;
-		for (const c of childrenOf.get(f.id) ?? []) {
-			const id = cover(c);
-			if (id) return id;
-		}
-		return null;
-	}
+	const tree = $derived(new FolderTree(app.folders));
+	const total = (f: FolderNode) => tree.total(f);
 	const all = $derived(list.reduce((n, s) => n + total(s.folder), 0));
 </script>
 
@@ -34,35 +21,23 @@
 	<p class="empty muted">{app.libraryConfigured ? 'No folders yet.' : 'No folders yet: add one, or choose an uploads folder, in Settings.'}</p>
 {/if}
 
-{#snippet card(f: FolderNode, name: string, href: string, count: number)}
-	{@const cid = cover(f)}
-	{@const ca = cid ? app.byId.get(cid) : undefined}
-	<a class="card" {href}>
-		<div class="cover">
-			{#if ca}<img src={thumbUrl(ca.id, ca.ev, app.fmt)} alt="" loading="lazy" />{:else}<Icon name="folder" size={40} />{/if}
-		</div>
-		<div class="name">{name}</div>
-		<div class="count muted">{count.toLocaleString()}</div>
-	</a>
-{/snippet}
-
 {#each list as s (s.root)}
-	{@const kids = isFlat(s) ? [] : (childrenOf.get(s.folder.id) ?? [])}
+	{@const kids = isFlat(s) ? [] : (tree.childrenOf.get(s.folder.id) ?? [])}
 	<section>
 		<h2>
 			<a href={folderHref(s.root, '')}><Icon name={kindIcon[s.kind]} size={20} /> {s.title}</a>
 			<span class="muted">{total(s.folder).toLocaleString()} · {kindLabel[s.kind]}</span>
 		</h2>
 		<div class="folders">
-			{#each kids as c (c.id)}{@render card(c, c.name, folderHref(c.root, c.relPath), total(c))}{/each}
+			{#each kids as c (c.id)}<FolderCard coverId={tree.cover(c)} name={c.name} href={folderHref(c.root, c.relPath)} count={total(c)} />{/each}
 			<!-- photos not in a subfolder (or all of a Photos library) -->
 			{#if !kids.length || s.folder.count > 0}
-				{@render card(
-					{ ...s.folder, coverId: s.folder.coverId ?? (kids.length ? null : cover(s.folder)) },
-					kids.length ? `Photos in ${s.title}` : s.title,
-					folderHref(s.root, ''),
-					kids.length ? s.folder.count : total(s.folder)
-				)}
+				<FolderCard
+					coverId={s.folder.coverId ?? (kids.length ? null : tree.cover(s.folder))}
+					name={kids.length ? `Photos in ${s.title}` : s.title}
+					href={folderHref(s.root, '')}
+					count={kids.length ? s.folder.count : total(s.folder)}
+				/>
 			{/if}
 		</div>
 	</section>
@@ -108,35 +83,5 @@
 		.folders {
 			grid-template-columns: repeat(2, 1fr);
 		}
-	}
-	.card {
-		color: var(--fg);
-		min-width: 0;
-	}
-	.cover {
-		aspect-ratio: 1;
-		border-radius: 10px;
-		overflow: hidden;
-		background: var(--bg-elevated);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: var(--fg-secondary);
-	}
-	.cover img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-	.name {
-		margin-top: 6px;
-		font-weight: 500;
-		font-size: 14px;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.count {
-		font-size: 13px;
 	}
 </style>

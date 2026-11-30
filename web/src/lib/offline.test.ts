@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { CatalogAsset, CatalogSnapshot } from './api';
 import { db, imagesDb, resetDbForTests } from './db';
-import { cachedImage, cacheTotals, chooseEvictions, clearImages, deleteImages, imageKey, isCacheableImage, recordImage, releasePins, storeImage, summarize } from './imageCache';
+import { cacheAndPin, cachedImage, cacheTotals, chooseEvictions, clearImages, deleteImages, evictToLimit, imageKey, isCacheableImage, recordImage, releasePins, storeImage, summarize } from './imageCache';
 import { loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
 
 const asset = (id: string, ev = 0, fav = false): CatalogAsset => ({
@@ -174,6 +174,27 @@ describe('cache budgets', () => {
 		expect(chooseEvictions(mixed, 80)).toEqual(['/api/preview/p']);
 		// limit 20: nothing else left, so thumbnails go too
 		expect(chooseEvictions(entries, 20)).toContain('/api/thumb/t1');
+	});
+
+	it('plans against unpinned bytes, so downloads above the limit leave a browsing cache', () => {
+		const pinned = { url: '/api/preview/dl', bytes: 500, lastAccess: 0, pins: [1] };
+		const entries = [pinned, e('/api/thumb/a', 5, 1), e('/api/preview/b', 12, 2), e('/api/thumb/c', 5, 3)];
+		// limit 100: downloads use 500, browsing still gets 20 → the preview goes, the thumbnails stay
+		expect(chooseEvictions(entries, 100)).toEqual(['/api/preview/b']);
+	});
+
+	it('pins a cached image in place and keeps it through eviction', async () => {
+		await storeImage('/api/preview/p', new Blob(['x'.repeat(50)]));
+		await storeImage('/api/thumb/t', new Blob(['y'.repeat(10)]));
+		expect(await cacheAndPin('/api/preview/p', 4)).toBe(50);
+		await evictToLimit(55);
+		// the pinned preview stays, and the thumbnail fits in the share browsing keeps
+		expect(await cachedImage('/api/preview/p')).not.toBeNull();
+		expect(await cachedImage('/api/thumb/t')).not.toBeNull();
+		// released, the preview counts as browsing again and goes
+		await releasePins(4);
+		await evictToLimit(55);
+		expect(await cachedImage('/api/preview/p')).toBeNull();
 	});
 
 	it('keeps running totals in step with records and deletions', async () => {

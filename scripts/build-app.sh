@@ -20,6 +20,12 @@ done
 if (( BUILD )); then
 	(cd $REPO/web && npm run build)
 	(cd $REPO/server && swift build -c release)
+	# What was compiled, kept beside the build so a later --no-build stamps that, not the HEAD of then.
+	# Built from the working tree: local changes to the server or web app count as "dirty".
+	DIRTY=false
+	[[ -n $(git -C $REPO status --porcelain --untracked-files=no -- server web) ]] && DIRTY=true
+	printf '{"commit":"%s","commitDate":"%s","dirty":%s}\n' "$(git -C $REPO rev-parse --short HEAD)" \
+		"$(git -C $REPO log -1 --format=%cI)" $DIRTY > $REPO/server/.build/release/build-info.json
 fi
 (cd $REPO/mac && swift build -c release)
 
@@ -34,12 +40,13 @@ cp $SERVER_BIN/PhotoServer $APP/Contents/Helpers/
 # SwiftPM resource bundles are looked up next to the executable.
 for b in $SERVER_BIN/*.bundle(N); do cp -R $b $APP/Contents/Helpers/; done
 # What was compiled (the server reads it in Resources, beside Helpers/; otherwise it would ask git about the
-# checkout as it is when the app runs, not as it was built). Built from the working tree: local
-# changes to the server or web app count as "dirty".
-DIRTY=false
-[[ -n $(git -C $REPO status --porcelain --untracked-files=no -- server web) ]] && DIRTY=true
-printf '{"commit":"%s","commitDate":"%s","dirty":%s}\n' "$(git -C $REPO rev-parse --short HEAD)" \
-	"$(git -C $REPO log -1 --format=%cI)" $DIRTY > $APP/Contents/Resources/build-info.json
+# checkout as it is when the app runs, not as it was built). A server built some other way since (older
+# stamp) has none: "unknown build" rather than a commit it may not be.
+if [[ $SERVER_BIN/build-info.json -nt $SERVER_BIN/PhotoServer ]]; then
+	cp $SERVER_BIN/build-info.json $APP/Contents/Resources/build-info.json
+else
+	echo '{"commit":null,"commitDate":null,"dirty":false}' > $APP/Contents/Resources/build-info.json
+fi
 cp -R $REPO/web/build $APP/Contents/Resources/web
 
 # App icon from the web app's icon.

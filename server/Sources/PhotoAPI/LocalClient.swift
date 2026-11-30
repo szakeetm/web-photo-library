@@ -17,6 +17,14 @@ enum LocalClient {
         return !owner.isEmpty
     }
 
+    /// For a request naming a folder on this Mac (an rclone "remote:" path isn't one): the 403 for a
+    /// device that may not browse the Mac's folders, nil when it may. Every route taking a Mac path
+    /// asks this, not only the folder picker: otherwise it could probe or read what the picker hides.
+    static func refusal(forPath path: String?, _ request: Request, settings: SettingsStore) -> Response? {
+        guard let path, !path.isEmpty, Rclone.isLocalPath(path), !mayBrowse(request, settings: settings) else { return nil }
+        return errorResponse(.forbidden, browseRefusal)
+    }
+
     static let browseRefusal = "Browsing the Mac's folders from another device needs your Tailscale login set under Settings → Server → Access & map."
 
     static func isLocal(_ request: Request) -> Bool {

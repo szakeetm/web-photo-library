@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { focusTrap } from '#lib/focusTrap.ts';
+	import { modal } from '#lib/focusTrap.ts';
 	import { formatBytes } from '#lib/format.ts';
 	// Restoring a backup: choose where it is (any rclone location), see what it holds and whether
 	// it can be restored here (the database opens with this server, the library folders it points at
 	// are still where they were), then restore — the server downloads it and restarts with it.
 	import { onDestroy } from 'svelte';
 	import { api, type BackupInspection, type BackupStatus } from '#lib/api.ts';
+	import { repeat } from '#lib/repeat.ts';
 	import RemotePicker from './RemotePicker.svelte';
 	import { isoDateTime } from '#lib/dates.ts';
 
@@ -20,28 +21,35 @@
 	let phase = $state<'choose' | 'restoring' | 'restarting'>('choose');
 	let status = $state<BackupStatus | null>(null);
 	let confirmText = $state('');
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	onDestroy(() => clearTimeout(timer));
+	let stop: (() => void) | undefined;
+	onDestroy(() => stop?.());
 
 	const when = (iso: string) => isoDateTime(iso);
 
+	let inspectSeq = 0;
 	async function inspect() {
+		// only the answer for the location shown counts (an earlier, slower one must not replace it)
+		const seq = ++inspectSeq;
 		checking = true;
 		error = '';
 		inspection = null;
 		try {
-			inspection = await api.inspectBackup(location);
+			const found = await api.inspectBackup(location);
+			if (seq === inspectSeq) inspection = found;
 		} catch (e) {
-			error = (e as Error).message;
+			if (seq === inspectSeq) error = (e as Error).message;
 		} finally {
-			checking = false;
+			if (seq === inspectSeq) checking = false;
 		}
 	}
 	$effect(() => {
 		if (location) inspect();
 	});
 
+	let starting = false;
 	async function restore() {
+		if (starting) return;
+		starting = true;
 		error = '';
 		try {
 			status = await api.restoreBackup(location);
@@ -49,48 +57,50 @@
 			watch();
 		} catch (e) {
 			error = (e as Error).message;
+		} finally {
+			starting = false;
 		}
 	}
 
 	function watch() {
-		timer = setTimeout(async () => {
+		stop = repeat(async () => {
 			try {
 				const s = await api.backup();
 				status = s;
 				if (s.restoreError) {
 					error = s.restoreError;
 					phase = 'choose';
-					return;
+					return true;
 				}
 				if (!s.activity || s.activity.kind !== 'restore') phase = 'restarting';
 			} catch {
 				// the server is restarting with the restored database
 				phase = 'restarting';
 			}
-			if (phase === 'restarting') return waitForServer();
-			watch();
+			if (phase !== 'restarting') return false;
+			waitForServer();
+			return true;
 		}, 1000);
 	}
 
 	function waitForServer() {
-		timer = setTimeout(async () => {
+		stop = repeat(async () => {
 			try {
-				const r = await fetch('/api/health', { cache: 'no-store' });
+				const r = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
 				if (r.ok) {
 					// everything shown so far came from the old database
 					window.location.reload();
-					return;
+					return true;
 				}
 			} catch {
 				/* still restarting */
 			}
-			waitForServer();
 		}, 1500);
 	}
 </script>
 
 <div class="scrim" role="presentation" onclick={phase === 'choose' ? onClose : undefined}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-label="Restore a backup" {@attach focusTrap}>
+<div class="sheet" role="dialog" aria-modal="true" aria-label="Restore a backup" {@attach modal(() => phase === 'choose' && onClose())}>
 	{#if phase === 'choose'}
 		<h3>Restore a backup</h3>
 		<div class="where">

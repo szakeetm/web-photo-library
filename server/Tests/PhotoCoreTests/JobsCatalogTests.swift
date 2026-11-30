@@ -175,6 +175,8 @@ import GRDB
         e.runner.waitUntilIdle()
         #expect(e.runner.job(id: id)?.state == "failed")
         #expect(e.runner.job(id: id)?.error?.contains("Full Disk Access") == true)
+        // recorded, so its auto-refresh doesn't queue it again every minute
+        #expect(try SettingsStore(db: e.db).get(.sourceScans).contains { $0.root == Roots.library && !$0.ok })
     }
 
     @Test func cancelledJob() throws {

@@ -106,7 +106,21 @@ public final class LibraryScanner: @unchecked Sendable {
         report.skippedOther = others
         let folderIds = try ensureFolders(dirs)
         var existing: [String: FileRow] = [:]
-        for row in try db.writer.read({ try FileRow.filter(Column("root") == rootName).fetchAll($0) }) { existing[row.relPath] = row }
+        // A batch (a remote source's, one of hundreds) needs only its own files' rows, not the whole root's.
+        let batchPaths = batch ? try Self.json((allImages + allVideos).map(\.relPath)) : nil
+        for row in try db.writer.read({ d in
+            try batchPaths.map {
+                try FileRow.fetchAll(d, sql: "SELECT * FROM file WHERE root = ? AND relPath IN (SELECT value FROM json_each(?))",
+                                     arguments: [rootName, $0])
+            } ?? FileRow.filter(Column("root") == rootName).fetchAll(d)
+        }) { existing[row.relPath] = row }
+        // A folder with nothing in it at all (no files, no folders) while the catalog has photos there is
+        // most likely a network share or drive that isn't mounted (its empty mount point): leave them alone.
+        // (Photos moved out of a folder that keeps its subfolders are still forgotten.)
+        if listing == nil, allImages.isEmpty, allVideos.isEmpty, dirs.count <= 1, others == 0,
+           existing.keys.contains(where: { !$0.hasPrefix(UploadTrash.dirName + "/") }) {
+            throw ScanError.rootUnreadable("\(root.path) (it is empty: is its drive or network share connected?)")
+        }
         // only files found by walking a folder here (a remote source's mirror is written by its own scan)
         let settling = { (c: Candidate) in
             self.waitForSettling && self.listing == nil && existing[c.relPath] == nil && now.timeIntervalSince1970 - c.mtime < Self.settleTime
@@ -115,10 +129,13 @@ public final class LibraryScanner: @unchecked Sendable {
         let videos = allVideos.filter { !settling($0) }
         report.deferred = allImages.count - images.count + allVideos.count - videos.count
         let probeVersions = try db.writer.read { d in
-            Dictionary(try Row.fetchAll(d, sql: "SELECT id, probeVersion FROM asset").map { ($0["id"] as String, $0["probeVersion"] as Int) },
+            Dictionary(try Row.fetchAll(d, sql: batchPaths == nil ? "SELECT id, probeVersion FROM asset"
+                                            : "SELECT id, probeVersion FROM asset WHERE id IN (SELECT value FROM json_each(?))",
+                                        arguments: batchPaths == nil ? [] : [try Self.json(existing.values.map(\.assetId))])
+                .map { ($0["id"] as String, $0["probeVersion"] as Int) },
                        uniquingKeysWith: { a, _ in a })
         }
-        var dirEntries: [String: Set<String>] = [:]
+        var dirEntries: SidecarDirs = [:]
         var reprobed = Set<String>()
         let total = images.count + videos.count
 
@@ -162,7 +179,8 @@ public final class LibraryScanner: @unchecked Sendable {
         for d in failedDirs { report.errors.append("Could not read folder \(d.isEmpty ? "(\(rootName) root)" : d); its photos were left untouched.") }
         if !batch {
             report.removed += try removeAbsent(present: Set(allImages.map(\.relPath)).union(allVideos.map(\.relPath)),
-                                               videos: Set(allVideos.map(\.relPath)), failedDirs: failedDirs, existing: existing)
+                                               videos: Set(allVideos.map(\.relPath)), failedDirs: failedDirs, existing: existing,
+                                               checkDisk: listing == nil)
         }
 
         // 3. Videos: Live Photo motion clips attach to their still; the rest become video assets.
@@ -180,14 +198,28 @@ public final class LibraryScanner: @unchecked Sendable {
 
     /// Forgets the files of this root that aren't `present` any more (their photos become missing
     /// when no other file has them), and Live Photo clips not among `videos`. Returns how many.
+    /// `checkDisk`: `present` is a walk of the folder, so a file put there after the walk (an upload, a
+    /// photo put back from the Trash) isn't in it: only files really gone from the folder are forgotten.
     @discardableResult
-    func removeAbsent(present: Set<String>, videos: Set<String>, failedDirs: [String] = [], existing: [String: FileRow]? = nil) throws -> Int {
+    func removeAbsent(present: Set<String>, videos: Set<String>, failedDirs: [String] = [], existing: [String: FileRow]? = nil,
+                      checkDisk: Bool = false) throws -> Int {
         // Also keeps the uploads Trash (a hidden folder scans don't list): those photos aren't gone.
         func underFailedDir(_ rel: String) -> Bool {
             rel.hasPrefix(UploadTrash.dirName + "/") || failedDirs.contains { d in d.isEmpty || rel.hasPrefix(d + "/") }
         }
         let rows = try existing.map { Array($0.values) } ?? db.writer.read { try FileRow.filter(Column("root") == rootName).fetchAll($0) }
-        let gone = rows.filter { !present.contains($0.relPath) && !underFailedDir($0.relPath) }
+        var listed: [String: Set<String>] = [:]
+        // Compared with the folder's listing, not fileExists: on a volume that ignores case, a file
+        // renamed only in case would otherwise keep its old row too.
+        func onDisk(_ rel: String) -> Bool {
+            guard checkDisk, !rel.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else { return false }
+            let dir = parentRel(rel)
+            if listed[dir] == nil {
+                listed[dir] = Set((try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(dir).path)) ?? [])
+            }
+            return listed[dir]!.contains((rel as NSString).lastPathComponent)
+        }
+        let gone = rows.filter { !present.contains($0.relPath) && !underFailedDir($0.relPath) && !onDisk($0.relPath) }
         if !gone.isEmpty {
             try db.writer.write { d in
                 for row in gone {
@@ -211,7 +243,7 @@ public final class LibraryScanner: @unchecked Sendable {
 
     /// Probes, hashes and records one file (new or changed). Shared by scans and uploads.
     /// `video` passes an already-probed video so it isn't probed twice.
-    func indexCandidate(_ c: Candidate, old: FileRow?, folderId: Int64, dirEntries: inout [String: Set<String>],
+    func indexCandidate(_ c: Candidate, old: FileRow?, folderId: Int64, dirEntries: inout SidecarDirs,
                         video: VideoProbeResult? = nil) throws -> IndexOutcome {
         let probe: MediaProbe
         if let video {
@@ -263,7 +295,7 @@ public final class LibraryScanner: @unchecked Sendable {
             acc = acc.isEmpty ? String(part) : acc + "/" + part
             dirs.append(acc)
         }
-        var entries: [String: Set<String>] = [:]
+        var entries: SidecarDirs = [:]
         // A scan of this root running meanwhile may prune the folder just made (it was still empty
         // when the scan listed it): make it again and retry once.
         for attempt in 0..<2 {
@@ -289,7 +321,7 @@ public final class LibraryScanner: @unchecked Sendable {
         let rows = try db.writer.read { try FileRow.filter(Column("root") == rootName).order(Column("relPath")).fetchAll($0) }
         var report = ScanReport()
         var done = Set<String>()
-        var dirEntries: [String: Set<String>] = [:]
+        var dirEntries: SidecarDirs = [:]
         for (i, row) in rows.enumerated() {
             if isCancelled() { throw ScanError.cancelled }
             progress(i, rows.count)
@@ -316,7 +348,7 @@ public final class LibraryScanner: @unchecked Sendable {
     }
 
     /// Re-probes one file and rewrites its machine-derived metadata, without rehashing. False when unreadable.
-    func refreshMetadata(_ row: FileRow, url: URL, mtime: Double, dirEntries: inout [String: Set<String>]) throws -> Bool {
+    func refreshMetadata(_ row: FileRow, url: URL, mtime: Double, dirEntries: inout SidecarDirs) throws -> Bool {
         guard let probe = MediaProbe.probe(url: url) else { return false }
         let c = Candidate(relPath: row.relPath, url: url, size: row.size, mtime: mtime)
         let sidecarRel = sidecarPath(for: c, dirRel: parentRel(row.relPath), cache: &dirEntries)
@@ -405,6 +437,9 @@ public final class LibraryScanner: @unchecked Sendable {
         return (dirs, files, videos, failed, others)
     }
 
+    /// A list as a JSON array, for SQL's json_each.
+    static func json(_ values: [String]) throws -> String { String(decoding: try JSONEncoder().encode(values), as: UTF8.self) }
+
     func parentRel(_ rel: String) -> String {
         guard let slash = rel.lastIndex(of: "/") else { return "" }
         return String(rel[..<slash])
@@ -452,7 +487,7 @@ public final class LibraryScanner: @unchecked Sendable {
     /// For a file that is itself unchanged: whether its Takeout sidecar was added, removed or edited
     /// since it was read (then its metadata is read again). Only for folders walked here: a remote
     /// source's or Photos library's metadata comes with its own listing.
-    func sidecarChanged(_ old: FileRow, _ c: Candidate, dirEntries: inout [String: Set<String>]) -> Bool {
+    func sidecarChanged(_ old: FileRow, _ c: Candidate, dirEntries: inout SidecarDirs) -> Bool {
         guard listing == nil else { return false }
         let rel = sidecarPath(for: c, dirRel: parentRel(c.relPath), cache: &dirEntries)
         if rel != old.sidecarRelPath { return true }
@@ -473,10 +508,13 @@ public final class LibraryScanner: @unchecked Sendable {
         }
     }
 
-    func sidecarPath(for c: Candidate, dirRel: String, cache: inout [String: Set<String>]) -> String? {
+    /// Each folder's sidecars, listed and indexed once per scan.
+    typealias SidecarDirs = [String: SidecarLocator.Directory]
+
+    func sidecarPath(for c: Candidate, dirRel: String, cache: inout SidecarDirs) -> String? {
         if cache[dirRel] == nil {
             let dirURL = dirRel.isEmpty ? root : root.appendingPathComponent(dirRel)
-            cache[dirRel] = Set((try? FileManager.default.contentsOfDirectory(atPath: dirURL.path)) ?? [])
+            cache[dirRel] = SidecarLocator.Directory(Set((try? FileManager.default.contentsOfDirectory(atPath: dirURL.path)) ?? []))
         }
         let name = (c.relPath as NSString).lastPathComponent
         guard let hit = SidecarLocator.sidecar(for: name, in: cache[dirRel]!) else { return nil }

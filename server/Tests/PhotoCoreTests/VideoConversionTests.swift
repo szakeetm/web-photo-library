@@ -106,6 +106,13 @@ import GRDB
         #expect(pair(a, "-colorspace", "bt2020nc"))
     }
 
+    @Test func argumentsPQ() {
+        let a = VideoConversions.arguments(source: src, output: out, width: 3840, height: 2160, hdr: true, pq: true)
+        #expect(pair(a, "-color_trc", "smpte2084"))
+        #expect(pair(a, "-profile:v", "main10"))
+        #expect(!a.contains("arib-std-b67"))
+    }
+
     @Test func argumentsH264() {
         let a = VideoConversions.arguments(source: src, output: out, width: 2160, height: 3840, hdr: true, h264: true)
         #expect(pair(a, "-c:v", "h264_videotoolbox"))
@@ -375,6 +382,26 @@ import GRDB
         hold.signal()
         try await waitFor { let s = e.conv.allState(); return s.state == "idle" && s.done == s.total }
         #expect(e.conv.allState().done == 3 && launches.value == 3)
+    }
+
+    /// The last "Convert all" video removed (purged) while it converts: the run still ends.
+    @Test(.enabled(if: FFmpeg.locate() != nil))
+    func removingTheLastVideoEndsConvertAll() async throws {
+        let root = Fixtures.tempDir()
+        try vp9(root.appendingPathComponent("a.webm"))
+        let e = try env(root)
+        try await scan(e)
+        let id = try #require(try assets(e.db).first?.id)
+        let launches = Box()
+        let hold = DispatchSemaphore(value: 0)
+        e.conv.onLaunch = { if launches.inc() == 1 { hold.wait() } }
+        e.conv.startAll()
+        try await waitFor { launches.value == 1 }
+        e.conv.remove(id: id)
+        hold.signal()
+        try await waitFor { e.conv.allState().state == "idle" }
+        #expect(launches.value == 1)
+        #expect(e.conv.allState().current == nil)
     }
 
     @Test(.enabled(if: FFmpeg.locate() != nil))

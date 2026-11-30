@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { focusTrap } from '#lib/focusTrap.ts';
+	import { modal } from '#lib/focusTrap.ts';
 	// Duplicates: photos that are the same picture (copies: re-saved, resized, converted); shots that
 	// are only alike (bursts, crops) aren't listed. Keep one: it gets the others' albums and favourite, and the
 	// other copies go to the Trash (uploads are moved there; copies in folders, Photos libraries and rclone
@@ -55,6 +55,7 @@
 	async function keepOne(g: DuplicateGroup) {
 		const kept = keep[g.key] ?? best(g);
 		const others = g.items.filter((i) => i.id !== kept);
+		if (busy) return; // one group at a time: `busy` names a single one
 		busy = g.key;
 		try {
 			await api.mergeDuplicates(kept, others.map((i) => i.id));
@@ -69,6 +70,7 @@
 	}
 
 	async function notDuplicates(g: DuplicateGroup) {
+		if (busy) return;
 		busy = g.key;
 		try {
 			await api.dismissDuplicates(g.key);
@@ -109,8 +111,7 @@
 	}
 	function onKey(e: KeyboardEvent) {
 		if (!comparing) return;
-		if (e.key === 'Escape') comparing = null;
-		else if (e.key === 'ArrowRight') step(1);
+		if (e.key === 'ArrowRight') step(1);
 		else if (e.key === 'ArrowLeft') step(-1);
 		else return;
 		e.preventDefault();
@@ -181,7 +182,7 @@
 {#if comparing}
 	{@const g = comparing.g}
 	{@const it = g.items[comparing.i]}
-	<div class="compare" role="dialog" aria-modal="true" aria-label="Copies of this photo" {@attach focusTrap}>
+	<div class="compare" role="dialog" aria-modal="true" aria-label="Copies of this photo" {@attach modal(() => (comparing = null))}>
 		<div class="cbar">
 			<span>{comparing.i + 1} of {g.items.length}</span>
 			<button class="cclose" onclick={() => (comparing = null)} aria-label="Close">✕</button>

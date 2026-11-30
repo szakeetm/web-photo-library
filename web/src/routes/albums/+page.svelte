@@ -113,8 +113,12 @@
 	async function newAlbum() {
 		const title = prompt('New album name');
 		if (!title?.trim()) return;
-		const al = await createAlbum(title.trim());
-		goto(`/albums/${al.id}`);
+		try {
+			const al = await createAlbum(title.trim());
+			goto(`/albums/${al.id}`);
+		} catch (e) {
+			alert((e as Error).message);
+		}
 	}
 </script>
 
@@ -162,7 +166,7 @@
 				<button class="btn primary" disabled={!picking.size || deletingAlbums || !net.online} onclick={() => (exportingAlbums = true)}>Export…</button>
 			{/if}
 		{:else}
-			<button class="btn" onclick={newAlbum}>New Album</button>
+			<button class="btn" disabled={!net.online} onclick={newAlbum}>New Album</button>
 		{/if}
 	{/snippet}
 </TitleBar>

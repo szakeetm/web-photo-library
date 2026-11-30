@@ -17,12 +17,18 @@
 	let typed = $state('');
 	let newName = $state('');
 
+	// only the last folder opened is shown (a slow listing must not land after a quicker later one)
+	let seq = 0;
 	async function open(path?: string | null) {
+		const n = ++seq;
 		try {
-			listing = await api.listDir(path ?? undefined);
-			typed = listing.path;
+			const l = await api.listDir(path ?? undefined);
+			if (n !== seq) return;
+			listing = l;
+			typed = l.path;
 			error = null;
 		} catch (e) {
+			if (n !== seq) return;
 			error = e instanceof Error ? e.message : String(e);
 		}
 	}

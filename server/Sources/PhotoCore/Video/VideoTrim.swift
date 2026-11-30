@@ -79,9 +79,20 @@ public enum VideoCutter {
 
     /// Writes `[start, end]` of `source` to `output` without re-encoding (AVFoundation passthrough, or
     /// ffmpeg's stream copy for containers AVFoundation can't write). With `creationDate`, the copy
-    /// carries that date (adjusted dates), in the time zone `tzOffset` when known.
+    /// carries that date (adjusted dates), in the time zone `tzOffset` when known. A cut that fails leaves no
+    /// file behind.
     public static func cut(source: URL, start: Double = 0, end: Double?, to output: URL, creationDate: Date? = nil,
                            tzOffset: Int? = nil, ffmpeg: URL?) async throws {
+        do {
+            try await write(source: source, start: start, end: end, to: output, creationDate: creationDate, tzOffset: tzOffset, ffmpeg: ffmpeg)
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
+        }
+    }
+
+    private static func write(source: URL, start: Double, end: Double?, to output: URL, creationDate: Date?,
+                              tzOffset: Int?, ffmpeg: URL?) async throws {
         let stamp = creationDate.map { d -> String in
             let f = ISO8601DateFormatter()
             f.timeZone = TimeZone(secondsFromGMT: tzOffset ?? 0) ?? TimeZone(identifier: "UTC")!

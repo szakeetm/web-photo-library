@@ -20,8 +20,10 @@
 		{ url: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json', label: 'CARTO Dark Matter' }
 	];
 	let mapStyle = $state('');
+	// copied when the server's value changes, not on every reload of the settings (that would wipe what is typed)
+	const savedStyle = $derived(settings ? (settings.mapStyleURL ?? '') : null);
 	$effect(() => {
-		if (settings) mapStyle = settings.mapStyleURL ?? '';
+		if (savedStyle !== null) mapStyle = savedStyle;
 	});
 	let customMap = $state(false);
 	const currentMap = $derived(settings?.mapStyleURL || settings?.defaultMapStyleURL || MAP_STYLES[0].url);

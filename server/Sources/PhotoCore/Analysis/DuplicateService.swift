@@ -100,7 +100,6 @@ public final class DuplicateService: @unchecked Sendable {
     struct Entry {
         let id: String
         let dhash: UInt64
-        let print: [Float16]
         let taken: Date
         /// The date is when the picture was taken (camera, Takeout or Photos), not a file's date.
         let dated: Bool
@@ -130,17 +129,16 @@ public final class DuplicateService: @unchecked Sendable {
     }
 
     func compute() throws -> [DuplicateGroup] {
+        // Feature prints (1.5 KB each) are read below only for the few photos the hashes pair up.
         let entries: [Entry] = try db.writer.read { d in
             try Row.fetchAll(d, sql: """
-                SELECT a.id, p.dhash, p.print, a.takenAt, a.dateSource, a.width, a.height FROM asset_print p JOIN asset a ON a.id = p.assetId
+                SELECT a.id, p.dhash, a.takenAt, a.dateSource, a.width, a.height FROM asset_print p JOIN asset a ON a.id = p.assetId
                 WHERE a.missingSince IS NULL AND a.kind = 'photo' AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id)
                 ORDER BY a.takenAt
                 """).map { r in
-                let data: Data = r["print"]
-                let print = data.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
                 let w: Int = r["width"], h: Int = r["height"]
                 let source: String = r["dateSource"]
-                return Entry(id: r["id"], dhash: UInt64(bitPattern: r["dhash"]), print: print, taken: r["takenAt"],
+                return Entry(id: r["id"], dhash: UInt64(bitPattern: r["dhash"]), taken: r["takenAt"],
                              dated: source != "file", aspect: h > 0 ? Double(w) / Double(h) : 1)
             }
         }
@@ -148,6 +146,7 @@ public final class DuplicateService: @unchecked Sendable {
 
         // Same picture: candidates share one 16-bit chunk of the hash (pigeonhole for ≤ 3 differing bits).
         var checked = Set<Int64>()
+        var candidates: [(Int, Int)] = []
         for chunk in 0..<4 {
             var buckets: [UInt16: [Int]] = [:]
             for (i, e) in entries.enumerated() { buckets[UInt16(truncatingIfNeeded: e.dhash >> (chunk * 16)), default: []].append(i) }
@@ -159,12 +158,17 @@ public final class DuplicateService: @unchecked Sendable {
                         let a = entries[i], b = entries[j]
                         if Self.datesAllow(a, b),
                            (a.dhash ^ b.dhash).nonzeroBitCount <= Self.sameHamming,
-                           abs(a.aspect - b.aspect) / max(a.aspect, b.aspect) < 0.03,
-                           Self.distance(a.print, b.print) < Self.sameDistance {
-                            same.union(i, j)
+                           abs(a.aspect - b.aspect) / max(a.aspect, b.aspect) < 0.03 {
+                            candidates.append((i, j))
                         }
                     }
                 }
+            }
+        }
+        let prints = try self.prints(ids: Set(candidates.flatMap { [entries[$0.0].id, entries[$0.1].id] }))
+        for (i, j) in candidates {
+            if let a = prints[entries[i].id], let b = prints[entries[j].id], Self.distance(a, b) < Self.sameDistance {
+                same.union(i, j)
             }
         }
         let dismissed = Set(try db.writer.read { try String.fetchAll($0, sql: "SELECT groupKey FROM duplicate_dismiss") })
@@ -179,6 +183,20 @@ public final class DuplicateService: @unchecked Sendable {
         }
         .filter { $0.items.count > 1 }
         .sorted { ($1.items.last?.t ?? "") < ($0.items.last?.t ?? "") }
+    }
+
+    func prints(ids: Set<String>) throws -> [String: [Float16]] {
+        guard !ids.isEmpty else { return [:] }
+        let json = String(decoding: try JSONEncoder().encode(Array(ids)), as: UTF8.self)
+        return try db.writer.read { d in
+            var out: [String: [Float16]] = [:]
+            for r in try Row.fetchAll(d, sql: "SELECT assetId, print FROM asset_print WHERE assetId IN (SELECT value FROM json_each(?))",
+                                      arguments: [json]) {
+                let data: Data = r["print"]
+                out[r["assetId"]] = data.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
+            }
+            return out
+        }
     }
 
     /// Stable id of a group: its kind and members (a new member makes it a new group, shown again).

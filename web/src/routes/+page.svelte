@@ -12,6 +12,7 @@
 	import { Selection } from '#lib/selection.svelte.ts';
 	import PhotoBrowser from '#lib/components/PhotoBrowser.svelte';
 	import TitleBar from '#lib/components/TitleBar.svelte';
+	import SelectButton from '#lib/components/SelectButton.svelte';
 	import UploadButton from '#lib/components/UploadButton.svelte';
 	import MultiExportSheet from '#lib/components/MultiExportSheet.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -46,9 +47,7 @@
 			<button class="icon-btn" title="Export library…" aria-label="Export library" onclick={() => (exporting = true)}><Icon name="download" /></button>
 		{/if}
 		{#if app.assets.length}
-			<button class="btn" onclick={() => (selection.active ? selection.clear() : selection.start())}>
-				{selection.active ? 'Cancel' : 'Select'}
-			</button>
+			<SelectButton {selection} />
 		{/if}
 	{/snippet}
 </TitleBar>

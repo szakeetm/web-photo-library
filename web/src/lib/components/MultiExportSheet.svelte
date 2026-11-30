@@ -13,6 +13,7 @@
 	// content identifier (kept in edited exports too), so importing both into Photos on a Mac pairs
 	// them again; a web page can't save a Live Photo into the iPhone's Photos library.
 	import { onDestroy } from 'svelte';
+	import { repeat } from '#lib/repeat.ts';
 	import {
 		api,
 		exportDownloadUrl,
@@ -97,9 +98,9 @@
 	let controller: AbortController | null = null;
 	let progress = $state<FolderProgress | null>(null);
 	let folderLabel = $state('');
-	let poll: ReturnType<typeof setTimeout> | undefined;
+	let stopWatching: (() => void) | undefined;
 	onDestroy(() => {
-		clearTimeout(poll);
+		stopWatching?.();
 		controller?.abort();
 	});
 
@@ -216,6 +217,8 @@
 	async function start() {
 		if (target === 'folder' && !folder) return void (picking = true);
 		if (target === 'files') return startFiles();
+		if (starting) return;
+		starting = true;
 		error = '';
 		try {
 			status = await api.startExport(options(), target, folder ?? undefined, name);
@@ -223,6 +226,8 @@
 			error = (e as Error).message;
 			phase = 'error';
 			return;
+		} finally {
+			starting = false;
 		}
 		phase = 'running';
 		if (target === 'zip') downloadUrl(exportDownloadUrl(status.id));
@@ -231,6 +236,8 @@
 
 	/** The browser writes the files into a folder on this computer. */
 	async function startFiles() {
+		if (starting) return;
+		starting = true;
 		error = '';
 		let dir: FileSystemDirectoryHandle | null;
 		try {
@@ -238,6 +245,8 @@
 		} catch (e) {
 			error = (e as Error).message;
 			return;
+		} finally {
+			starting = false;
 		}
 		if (!dir) return;
 		controller = new AbortController();
@@ -254,19 +263,30 @@
 		}
 	}
 
+	/** Two clicks on Export must start one export. */
+	let starting = false;
+	let closed = false;
+	onDestroy(() => (closed = true));
+	/** Escape: like the scrim, not while an export runs (it would carry on with nothing showing it). */
+	const escape = () => {
+		if (phase !== 'running') cancel();
+	};
+
 	function watch(id: string) {
-		poll = setTimeout(async () => {
+		stopWatching = repeat(async () => {
 			try {
 				status = await api.exportStatus(id);
 			} catch {
 				/* keep trying */
 			}
+			if (closed) return true;
 			if (status?.state === 'done') phase = 'done';
 			else if (status?.state === 'failed' || status?.state === 'cancelled') {
 				error = status.error ?? 'Export failed.';
 				phase = status.state === 'cancelled' ? 'choose' : 'error';
 				if (status.state === 'cancelled') onClose();
-			} else watch(id);
+			} else return false;
+			return true;
 		}, 700);
 	}
 
@@ -280,7 +300,7 @@
 </script>
 
 <div class="scrim" role="presentation" onclick={phase === 'running' ? undefined : cancel}></div>
-<div class="sheet" class:wide={!viaShare} role="dialog" aria-modal="true" aria-label="Export" {@attach modal(onClose)}>
+<div class="sheet" class:wide={!viaShare} role="dialog" aria-modal="true" aria-label="Export" {@attach modal(escape)}>
 	{#if phase === 'choose'}
 		<h3>Export {what}</h3>
 		{#if edited}

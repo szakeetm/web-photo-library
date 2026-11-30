@@ -128,11 +128,17 @@ async function tile(request: Request): Promise<Response> {
 	try {
 		const res = await fetch(request);
 		if (res.ok) {
-			await cache.put(request, res.clone());
-			// trim now and then: oldest entries first (Cache Storage keeps insertion order)
-			if (++tileWrites % 200 === 0) {
-				const keys = await cache.keys();
-				for (const k of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await cache.delete(k);
+			// a tile that can't be kept (storage full) is still a tile
+			try {
+				await cache.put(request, res.clone());
+				// trim now and then: oldest entries first (Cache Storage keeps insertion order). Counted
+				// from 1 so a worker that is stopped before 200 writes (iOS) still trims.
+				if (tileWrites++ % 200 === 0) {
+					const keys = await cache.keys();
+					for (const k of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await cache.delete(k);
+				}
+			} catch {
+				/* not cached */
 			}
 		}
 		return res;

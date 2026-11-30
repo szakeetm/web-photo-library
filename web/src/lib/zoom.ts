@@ -1,6 +1,6 @@
-// The viewer's zoom and pan maths (the viewer's pointer handlers keep the gesture state machine).
-// A picture is fitted into the viewport, then scaled by `scale` (1–6) about the viewport's centre and
-// moved by (tx, ty).
+// Zoom and pan maths of the viewer and the editor (their pointer handlers keep the gesture state).
+// A picture is fitted into the viewport, then scaled by `scale` (1–`max`, 6 by default) about the
+// viewport's centre and moved by (tx, ty).
 
 export const MAX_ZOOM = 6;
 
@@ -22,9 +22,9 @@ export function clampPan(v: View, fit: Size, vw: number, vh: number): View {
 	return { scale: v.scale, tx: Math.max(-maxX, Math.min(maxX, v.tx)), ty: Math.max(-maxY, Math.min(maxY, v.ty)) };
 }
 
-/** Zoom to `next` (clamped to 1–MAX_ZOOM) keeping the screen point (px, py) where it is. */
-export function zoomAt(v: View, next: number, px: number, py: number, fit: Size, vw: number, vh: number): View {
-	next = Math.max(1, Math.min(MAX_ZOOM, next));
+/** Zoom to `next` (clamped to 1–max) keeping the screen point (px, py) where it is. */
+export function zoomAt(v: View, next: number, px: number, py: number, fit: Size, vw: number, vh: number, max = MAX_ZOOM): View {
+	next = Math.max(1, Math.min(max, next));
 	if (next === 1) return { scale: 1, tx: 0, ty: 0 };
 	const ox = px - vw / 2;
 	const oy = py - vh / 2;
@@ -38,9 +38,10 @@ export function pinch(
 	dist: number,
 	fit: Size,
 	vw: number,
-	vh: number
+	vh: number,
+	max = MAX_ZOOM
 ): View {
-	const next = Math.max(1, Math.min(MAX_ZOOM, (start.scale * dist) / start.dist));
+	const next = Math.max(1, Math.min(max, (start.scale * dist) / start.dist));
 	const ox = start.cx - vw / 2;
 	const oy = start.cy - vh / 2;
 	return clampPan(

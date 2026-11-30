@@ -36,7 +36,8 @@ public final class RemoteScanner: @unchecked Sendable {
                               render: ([(id: String, url: URL)]) -> Void) throws -> ScanReport {
         let listed: [Rclone.RemoteFile]
         status?("Listing the files in \(source.path)…")
-        do { listed = try rclone.files(source.path) } catch {
+        do { listed = try withoutActuallyEscaping(isCancelled) { try rclone.files(source.path, isCancelled: $0) } } catch {
+            if isCancelled() { throw ScanError.cancelled }
             throw ScanError.rootUnreadable("\(source.path): \(String(describing: error))")
         }
         if isCancelled() { throw ScanError.cancelled }
@@ -86,7 +87,8 @@ public final class RemoteScanner: @unchecked Sendable {
         scanner.batch = true
         var done = 0
         progress(0, todo.count)
-        for batch in batches(todo) {
+        for planned in batches(todo) {
+            var batch = planned
             if isCancelled() { throw ScanError.cancelled }
             InteractiveWork.yield()
             // the batch's files, their own sidecars and their folders' metadata.json (only those not here yet)
@@ -118,10 +120,19 @@ public final class RemoteScanner: @unchecked Sendable {
             } catch RcloneError.cancelled {
                 throw ScanError.cancelled
             } catch {
-                report.errors.append("Could not fetch \(batchDirs.sorted().first ?? "") from \(source.path): \(String(describing: error))")
-                done += batch.count
-                progress(done, todo.count)
-                continue
+                // The files that did arrive are read; only the others wait for the next scan (one file
+                // that can't be fetched mustn't hold back its whole batch, scan after scan).
+                let all = batch
+                batch = all.filter(isMirrored)
+                let missing = all.filter { !isMirrored($0) }.map(\.path)
+                report.errors.append("Could not fetch \(missing.count) of \(all.count) files in \(place) from \(source.path)"
+                                     + " (\(missing.prefix(3).joined(separator: ", "))\(missing.count > 3 ? "…" : "")): \(String(describing: error))")
+                if batch.isEmpty {
+                    done += all.count
+                    progress(done, todo.count)
+                    continue
+                }
+                done += all.count - batch.count
             }
             func candidate(_ f: Rclone.RemoteFile) -> LibraryScanner.Candidate {
                 LibraryScanner.Candidate(relPath: f.path, url: mirror.appendingPathComponent(f.path), size: f.size, mtime: f.mtime)
@@ -159,6 +170,15 @@ public final class RemoteScanner: @unchecked Sendable {
         try nameRootFolder(scanner)
         try forgetSkipped(present: Set((images + videos).map(\.path)))
         return report
+    }
+
+    /// Whether `f` is in the mirror as listed (a copy that failed partway may have brought some files;
+    /// an older copy of a changed file may be there from before).
+    func isMirrored(_ f: Rclone.RemoteFile) -> Bool {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: mirror.appendingPathComponent(f.path).path),
+              (a[.size] as? NSNumber)?.int64Value == f.size, let m = (a[.modificationDate] as? Date)?.timeIntervalSince1970
+        else { return false }
+        return abs(m - f.mtime) < 1
     }
 
     /// The files of a batch the scan didn't keep (no file row, not a Live Photo clip) are remembered with
@@ -227,17 +247,23 @@ public final class RemoteScanner: @unchecked Sendable {
     /// on the remote until their photos are fetched.
     static func sidecars(for batch: [Rclone.RemoteFile], in byDir: [String: [String]]) -> [String] {
         var out = Set<String>()
-        var names: [String: Set<String>] = [:]
+        // per folder, once: its sidecars' names indexed, and its .xmp files by lowercased name
+        var dirs: [String: (jsons: SidecarLocator.Directory, xmp: [String: [String]], metadata: Bool)] = [:]
         for f in batch {
             let dir = parent(f.path)
-            if names[dir] == nil { names[dir] = Set((byDir[dir] ?? []).map { ($0 as NSString).lastPathComponent }) }
-            let inDir = names[dir]!
+            if dirs[dir] == nil {
+                let names = Set((byDir[dir] ?? []).map { ($0 as NSString).lastPathComponent })
+                dirs[dir] = (SidecarLocator.Directory(names),
+                             Dictionary(grouping: names.filter { $0.lowercased().hasSuffix(".xmp") }, by: { $0.lowercased() }),
+                             names.contains("metadata.json"))
+            }
+            let inDir = dirs[dir]!
             func add(_ name: String) { out.insert(dir.isEmpty ? name : dir + "/" + name) }
             let name = (f.path as NSString).lastPathComponent
-            if let json = SidecarLocator.sidecar(for: name, in: inDir) { add(json) }
+            if let json = SidecarLocator.sidecar(for: name, in: inDir.jsons) { add(json) }
             let stem = (name as NSString).deletingPathExtension.lowercased()
-            for x in inDir where x.lowercased() == stem + ".xmp" || x.lowercased() == name.lowercased() + ".xmp" { add(x) }
-            if inDir.contains("metadata.json") { add("metadata.json") }
+            for x in (inDir.xmp[stem + ".xmp"] ?? []) + (inDir.xmp[name.lowercased() + ".xmp"] ?? []) { add(x) }
+            if inDir.metadata { add("metadata.json") }
         }
         return out.sorted()
     }

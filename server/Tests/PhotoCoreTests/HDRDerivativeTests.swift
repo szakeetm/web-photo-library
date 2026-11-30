@@ -110,6 +110,18 @@ import UniformTypeIdentifiers
         #expect(HDRMetadata.imageProperties(from: [:]).isEmpty)
     }
 
+    /// An edited HDR Live Photo keeps its content identifier next to the headroom tags.
+    @Test func headroomTagsJoinTheContentIdentifier() {
+        let hdr = HDRMetadata(gainMaps: [], imageProperties: [kCGImagePropertyMakerAppleDictionary: ["33": "0.99", "48": "-0.02"] as [AnyHashable: Any]])
+        var props: [CFString: Any] = [kCGImagePropertyMakerAppleDictionary: ["17": "uuid"]]
+        hdr.add(to: &props)
+        let maker = props[kCGImagePropertyMakerAppleDictionary] as? [AnyHashable: Any]
+        #expect(Set((maker ?? [:]).keys.map { "\($0)" }) == ["17", "33", "48"])
+        var plain: [CFString: Any] = [:]
+        hdr.add(to: &plain)
+        #expect((plain[kCGImagePropertyMakerAppleDictionary] as? [AnyHashable: Any])?.count == 2)
+    }
+
     @Test func upgradeClearsOlderRevisionOnce() throws {
         let dir = Fixtures.tempDir()
         let src = dir.appendingPathComponent("src.jpg")

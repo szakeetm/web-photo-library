@@ -21,6 +21,7 @@
 	import { livePrefetch } from '#lib/livePrefetch.svelte.ts';
 	import { liveNotice } from '#lib/liveNotice.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
+	import LiveIcon from './LiveIcon.svelte';
 
 	const PREFETCH_DELAY_MS = 500;
 
@@ -277,12 +278,7 @@
 			onclick={onClick}
 			oncontextmenu={(e) => e.preventDefault()}
 		>
-			<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
-				<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
-				<circle cx="12" cy="12" r="6" />
-				<circle cx="12" cy="12" r="9.5" stroke-dasharray="1.4 2" />
-				{#if off}<path d="M4 20L20 4" stroke-width="1.8" stroke-linecap="round" />{/if}
-			</svg>
+			<LiveIcon {off} />
 			{#if !off}LIVE{/if}
 		</button>
 		{#if notice}
@@ -377,7 +373,7 @@
 			opacity: 1;
 		}
 	}
-	.live-badge.loading svg {
+	.live-badge.loading :global(svg) {
 		animation: live-spin 1.2s linear infinite;
 	}
 	@keyframes live-spin {

@@ -313,6 +313,34 @@ import GRDB
         #expect(try db.writer.read { try Asset.filter(Column("missingSince") != nil).fetchCount($0) } == 0)
     }
 
+    /// A file indexed after the scan walked its folder (an upload) isn't taken for one deleted.
+    @Test func fileAddedAfterTheWalkIsKept() throws {
+        let root = threeImages()
+        let (db, s) = try make(root)
+        _ = try scan(s)
+        Fixtures.writeJPEG(to: root.appendingPathComponent("A/new.jpg"), color: (0.3, 0.3, 0.3))
+        _ = try s.indexFile(relPath: "A/new.jpg")
+        let walked: Set<String> = ["a.jpg", "A/b.jpg", "B/c.jpg"]
+        #expect(try s.removeAbsent(present: walked, videos: [], checkDisk: true) == 0)
+        #expect(try db.writer.read { try FileRow.fetchCount($0) } == 4)
+        // really gone: forgotten
+        try FileManager.default.removeItem(at: root.appendingPathComponent("A/new.jpg"))
+        #expect(try s.removeAbsent(present: walked, videos: [], checkDisk: true) == 1)
+    }
+
+    /// An empty folder where photos were (a network share that isn't mounted) leaves them alone.
+    @Test func emptyRootLeavesPhotosAlone() throws {
+        let root = threeImages()
+        let (db, s) = try make(root)
+        _ = try scan(s)
+        for name in try FileManager.default.contentsOfDirectory(atPath: root.path) {
+            try FileManager.default.removeItem(at: root.appendingPathComponent(name))
+        }
+        #expect(throws: ScanError.self) { try scan(s) }
+        #expect(try db.writer.read { try FileRow.fetchCount($0) } == 3)
+        #expect(try db.writer.read { try Asset.filter(Column("missingSince") != nil).fetchCount($0) } == 0)
+    }
+
     @Test func excludedDirectoriesAreSkipped() throws {
         let root = threeImages()
         Fixtures.writeJPEG(to: root.appendingPathComponent("data/cache/thumb/ab/x.heic"))

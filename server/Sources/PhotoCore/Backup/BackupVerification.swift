@@ -20,9 +20,21 @@ extension Rclone {
 
     /// How many files of the local folder `from` are missing or different in `to`, compared by hash
     /// where both sides have one (by size otherwise). Hidden files are left out, as `syncFolder` does.
-    public func differences(_ from: String, in to: String) throws -> Int {
+    /// `only`: just these files (paths inside `from`); one listed but gone from `from` doesn't count.
+    public func differences(_ from: String, in to: String, only files: [String]? = nil) throws -> Int {
+        var filter = ["--exclude", ".*", "--exclude", ".*/**"]
+        var list: URL?
+        if let files {
+            if files.isEmpty { return 0 }
+            let l = FileManager.default.temporaryDirectory.appendingPathComponent("rclone-check-\(UUID().uuidString).txt")
+            try files.joined(separator: "\n").write(to: l, atomically: true, encoding: .utf8)
+            // rclone takes the list alone, without other filters (it has no hidden files anyway)
+            filter = ["--files-from-raw", l.path]
+            list = l
+        }
+        defer { if let list { try? FileManager.default.removeItem(at: list) } }
         do {
-            _ = try run(["check", "--one-way", "--exclude", ".*", "--exclude", ".*/**"] + Self.netFlags + [from, to])
+            _ = try run(["check", "--one-way"] + filter + Self.netFlags + [from, to])
             return 0
         } catch RcloneError.failed(let message) {
             // "ERROR : 2 differences found"
@@ -56,9 +68,10 @@ enum LocalHash {
 
 extension BackupService {
     /// Checks the files just uploaded are at the destination exactly as here: `files` (local file, name
-    /// at the destination) by the destination's own hash, `uploads` folder file by file. Returns how it
+    /// at the destination) by the destination's own hash, `uploads` (the folder and the files in it when
+    /// the sync started: photos uploaded meanwhile aren't expected yet) file by file. Returns how it
     /// was checked ("SHA-256", or "size" where the destination has no hashes); throws when anything differs.
-    func verify(_ rclone: Rclone, dest: String, files: [(local: URL, name: String)], uploads: String?) throws -> String {
+    func verify(_ rclone: Rclone, dest: String, files: [(local: URL, name: String)], uploads: (path: String, files: [String])?) throws -> String {
         let offered = (try? rclone.hashTypes(dest)) ?? []
         let pick = LocalHash.preferred.first { offered.contains($0.type) }
         for f in files {
@@ -79,7 +92,7 @@ extension BackupService {
             }
         }
         if let uploads {
-            let n = try rclone.differences(uploads, in: Rclone.join(dest, "uploads"))
+            let n = try rclone.differences(uploads.path, in: Rclone.join(dest, "uploads"), only: uploads.files)
             guard n == 0 else { throw BackupError.notVerified("\(n) upload\(n == 1 ? "" : "s") missing or different at the destination.") }
         }
         return pick?.label ?? "size"

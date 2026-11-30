@@ -75,7 +75,8 @@ export const ADJUSTMENTS: AdjustmentInfo[] = [
 
 export const emptyRecipe = (): Recipe => ({ schema: RECIPE_SCHEMA });
 
-const FULL: Crop = { x: 0, y: 0, w: 1, h: 1 };
+/** The whole frame, uncropped. */
+export const FULL: Crop = { x: 0, y: 0, w: 1, h: 1 };
 
 /** Drops default values so equal edits compare equal (same rules as the server). */
 export function normalize(r: Recipe): Recipe {

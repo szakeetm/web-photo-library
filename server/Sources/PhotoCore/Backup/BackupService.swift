@@ -156,8 +156,11 @@ public enum BackupError: Error, CustomStringConvertible {
     case busy, noUploadsFolder, cannotRestore([String]), newerDatabase, notADatabase
     /// the uploaded backup didn't check out against the destination's own copy
     case notVerified(String)
+    /// the uploads folder has no files although the catalog lists some (its disk isn't mounted)
+    case uploadsFolderEmpty(String)
     public var description: String {
         switch self {
+        case .uploadsFolderEmpty(let p): "The uploads folder (\(p)) is empty, but the library has uploads: is its disk connected? Nothing was changed in the backup."
         case .busy: "A backup or restore is already running."
         case .noUploadsFolder: "Choose an uploads folder first (Settings → Photo sources on server → Uploads): restored uploads go there."
         case .cannotRestore(let p): "Can't restore: " + p.joined(separator: " ")
@@ -268,15 +271,20 @@ public final class BackupService: @unchecked Sendable {
 
     /// Files and bytes in a folder, hidden ones (.incoming, .trash) left out — as backed up.
     static func folderStats(_ url: URL) -> (files: Int, bytes: Int64) {
-        guard let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
-                                                     options: [.skipsHiddenFiles]) else { return (0, 0) }
-        var files = 0, bytes: Int64 = 0
-        for case let f as URL in e {
-            guard let v = try? f.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true else { continue }
-            files += 1
-            bytes += Int64(v.fileSize ?? 0)
+        let files = folderFiles(url)
+        return (files.count, files.reduce(0) { $0 + $1.bytes })
+    }
+
+    /// The files in a folder (paths inside it) and their sizes, hidden ones left out as in `folderStats`.
+    static func folderFiles(_ url: URL) -> [(path: String, bytes: Int64)] {
+        guard let e = FileManager.default.enumerator(atPath: url.path) else { return [] }
+        var out: [(path: String, bytes: Int64)] = []
+        while let rel = e.nextObject() as? String {
+            if (rel as NSString).lastPathComponent.hasPrefix(".") { e.skipDescendants(); continue }
+            guard e.fileAttributes?[.type] as? FileAttributeType == .typeRegular else { continue }
+            out.append((rel, (e.fileAttributes?[.size] as? NSNumber)?.int64Value ?? 0))
         }
-        return (files, bytes)
+        return out
     }
 
     /// Where photos come from, with a few sample files each (for the restore check).
@@ -367,10 +375,22 @@ public final class BackupService: @unchecked Sendable {
             try rclone.copyFile(packed.path, to: Rclone.join(dest, Self.compressedDatabase))
 
             let uploadsPath = try settings.get(.uploadsPath)
+            var uploadsSynced: [String] = []
             if let uploadsPath {
-                let stats = Self.folderStats(URL(fileURLWithPath: uploadsPath))
-                report.uploadsFiles = stats.files
-                report.uploadsBytes = stats.bytes
+                // what's there now is what the check after the sync expects at the destination: a photo
+                // uploaded meanwhile may or may not have been copied, and is backed up next time
+                let present = Self.folderFiles(URL(fileURLWithPath: uploadsPath))
+                uploadsSynced = present.map(\.path)
+                report.uploadsFiles = present.count
+                report.uploadsBytes = present.reduce(0) { $0 + $1.bytes }
+                // An empty folder where the catalog has uploads is a disk that isn't mounted, not
+                // deleted photos: syncing it would delete every upload in the backup.
+                if present.isEmpty, try db.writer.read({ d in
+                    try Int.fetchOne(d, sql: "SELECT count(*) FROM file WHERE root = ? AND relPath NOT LIKE ?",
+                                     arguments: [Roots.uploads, UploadTrash.dirName + "/%"]) ?? 0
+                }) > 0 {
+                    throw BackupError.uploadsFolderEmpty(uploadsPath)
+                }
                 // the backup's uploads become the same as these: deleted ones go too (a destination
                 // that keeps versions keeps them for a while)
                 phase("Uploading new uploads", files: 0)
@@ -401,7 +421,7 @@ public final class BackupService: @unchecked Sendable {
             // manifest against ours, and every upload compared
             phase("Verifying the backup")
             report.verified = try verify(rclone, dest: dest, files: [(packed, Self.compressedDatabase), (mf, "manifest.json")],
-                                         uploads: uploadsPath)
+                                         uploads: uploadsPath.map { ($0, uploadsSynced) })
             report.ok = true
         } catch {
             report.error = String(describing: error)
@@ -620,6 +640,12 @@ public final class BackupService: @unchecked Sendable {
             let faces = try Int64.fetchOne(d, sql: "SELECT seq FROM sqlite_sequence WHERE name = 'face'") ?? 0
             try d.execute(sql: "DELETE FROM sqlite_sequence WHERE name = 'face'")
             try d.execute(sql: "INSERT INTO sqlite_sequence (name, seq) VALUES ('face', ?)", arguments: [faces + Int64(restoreNumberGap) * 10])
+            // A new identity: a device that synced past the backup's point would otherwise be sent
+            // changes on top of a catalog this database never had, once its numbering caught up.
+            try d.execute(sql: """
+                INSERT INTO setting (key, value) VALUES ('catalogId', '"' || lower(hex(randomblob(16))) || '"')
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """)
         }
         return pending.location
     }

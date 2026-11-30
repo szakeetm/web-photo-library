@@ -51,6 +51,27 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: e.uploads.appendingPathComponent("phone-uploads/b.jpg").path))
     }
 
+    @Test func filesACrashLeftHalfMovedGoWhereTheDatabaseSays() throws {
+        let e = try env()
+        let fm = FileManager.default
+        let placed = e.uploads.appendingPathComponent("phone-uploads/b.jpg")
+        let trashed = e.uploads.appendingPathComponent("\(UploadTrash.dirName)/\(e.upId)/phone-uploads/b.jpg")
+        // moved to the Trash, but the trashing was never saved
+        try fm.createDirectory(at: trashed.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: placed, to: trashed)
+        #expect(try UploadTrash.reconcile(db: e.db, uploadsRoot: e.uploads) == 1)
+        #expect(fm.fileExists(atPath: placed.path) && !fm.fileExists(atPath: trashed.path))
+        // in the Trash, but restoring it was never saved
+        _ = try PhotoTrash.trash(ids: [e.upId], db: e.db, uploadsRoot: e.uploads)
+        try fm.moveItem(at: trashed, to: placed)
+        #expect(try UploadTrash.reconcile(db: e.db, uploadsRoot: e.uploads) == 1)
+        #expect(!fm.fileExists(atPath: placed.path) && fm.fileExists(atPath: trashed.path))
+        // nothing half done: nothing moves
+        #expect(try UploadTrash.reconcile(db: e.db, uploadsRoot: e.uploads) == 0)
+        _ = try PhotoTrash.restore(ids: [e.upId], db: e.db, uploadsRoot: e.uploads)
+        #expect(try e.visible().contains(e.upId) && fm.fileExists(atPath: placed.path))
+    }
+
     @Test func onlyUploadsAreDeletedForGoodHiddenPhotosStayInTheTrash() throws {
         let e = try env()
         _ = try PhotoTrash.trash(ids: [e.libId, e.upId], db: e.db, uploadsRoot: e.uploads)

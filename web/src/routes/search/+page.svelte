@@ -6,6 +6,7 @@
 	import { Selection } from '#lib/selection.svelte.ts';
 	import PhotoBrowser from '#lib/components/PhotoBrowser.svelte';
 	import TitleBar from '#lib/components/TitleBar.svelte';
+	import SelectButton from '#lib/components/SelectButton.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { folderHref } from '#lib/sources.ts';
 
@@ -17,12 +18,15 @@
 	let searched = $state(false);
 	/** A search is on its way (from the moment the query changes until its results are in). */
 	let searching = $state(false);
+	/** Why the last search failed (not aborted). */
+	let failed = $state<string | null>(null);
 	let ctrl: AbortController | undefined;
 	let input: HTMLInputElement;
 
 	$effect(() => {
 		const query = q.trim();
 		ctrl?.abort();
+		failed = null;
 		if (!query) {
 			found = [];
 			searched = false;
@@ -43,12 +47,21 @@
 				url.searchParams.set('q', query);
 				replaceState(url, page.state);
 				searching = false;
-			} catch {
-				// aborted by a newer query (which is searching now); otherwise it failed
-				if (!c.signal.aborted) searching = false;
+			} catch (e) {
+				// aborted by a newer query (which is searching now) or by leaving the page; otherwise it
+				// failed, and the last query's results must not stay under this one
+				if (c.signal.aborted) return;
+				found = [];
+				searched = false;
+				searching = false;
+				failed = e instanceof Error ? e.message : String(e);
 			}
 		}, 200);
-		return () => clearTimeout(t);
+		return () => {
+			clearTimeout(t);
+			// leaving mid-search: its results must not land (nor its ?q= on the next page)
+			c.abort();
+		};
 	});
 	const sections = $derived([{ key: 'results', label: null, items: ids }]);
 
@@ -139,9 +152,7 @@
 <TitleBar title="Search" subtitle={searching ? 'Searching…' : searched ? `${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}` : undefined}>
 	{#snippet actions()}
 		{#if ids.length}
-			<button class="btn" onclick={() => (selection.active ? selection.clear() : selection.start())}>
-				{selection.active ? 'Cancel' : 'Select'}
-			</button>
+			<SelectButton {selection} />
 		{/if}
 	{/snippet}
 </TitleBar>
@@ -183,7 +194,9 @@
 {#if searching}
 	<div class="searching muted" role="status" aria-live="polite"><span class="spin"></span>Searching for “{q.trim()}”…</div>
 {/if}
-{#if searched && ids.length === 0 && !searching}
+{#if failed && !searching}
+	<p class="empty error">Search failed: {failed}</p>
+{:else if searched && ids.length === 0 && !searching}
 	<p class="empty muted">No photos match “{q.trim()}”.</p>
 {:else if ids.length}
 	{#if typing && rows.length}<div class="label muted photos">Photos · {ids.length}</div>{/if}
@@ -282,6 +295,9 @@
 	.empty {
 		text-align: center;
 		padding: 60px 20px;
+	}
+	.error {
+		color: var(--danger);
 	}
 	.searching {
 		display: flex;

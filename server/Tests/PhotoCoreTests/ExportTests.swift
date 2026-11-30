@@ -187,6 +187,48 @@ import GRDB
         #expect(report.contains("b.png"))
     }
 
+    /// A trimmed video that can't be cut (here: a format that needs ffmpeg, which isn't there) goes in
+    /// as its original and is listed, instead of stopping the export.
+    @Test func aVideoThatCantBeCutIsExportedAsItsOriginal() async throws {
+        let (db, ex, _) = try ExportPlanTests().setup()
+        let root = URL(fileURLWithPath: try #require(try SettingsStore(db: db).get(.libraryPath)))
+        let video = root.appendingPathComponent("v.webm")
+        try Data("not really a video".utf8).write(to: video)
+        let mtime = try #require(FileManager.default.attributesOfItem(atPath: video.path)[.modificationDate] as? Date)
+        try await db.writer.write { d in
+            var a = Asset.placeholder(id: "vvvv01")
+            a.kind = "video"; a.width = 320; a.height = 240; a.mime = "video/webm"; a.duration = 10; a.servePlan = "preview"
+            try a.insert(d)
+            let folder = try #require(try Folder.filter(Column("relPath") == "").fetchOne(d) ?? Folder.fetchOne(d))
+            var f = FileRow(id: nil, assetId: "vvvv01", relPath: "v.webm", folderId: folder.id!, size: 18, mtime: mtime.timeIntervalSince1970)
+            try f.insert(d)
+            try d.execute(sql: "INSERT INTO video_trim (assetId, start, \"end\", createdAt) VALUES ('vvvv01', 1, 5, ?)", arguments: [Date()])
+        }
+        var o = ExportOptions()
+        o.ids = ["vvvv01"]
+        let out = Fixtures.tempDir()
+        let entries = try ex.plan(o)
+        try await ex.run(entries, format: .jpeg, write: ExportService.writeToFolder(out), progress: { _ in }, isCancelled: { false })
+        #expect(entries.map(\.path) == ["v.webm"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).sorted() == [ExportService.problemsFile, "v.webm"])
+        #expect(try Data(contentsOf: out.appendingPathComponent("v.webm")) == Data(contentsOf: video))
+        let report = try String(contentsOf: out.appendingPathComponent(ExportService.problemsFile), encoding: .utf8)
+        #expect(report.contains("couldn't be trimmed") && report.contains("v.webm") && !report.contains("weren't available"))
+        // nothing left behind in the work folder
+        let work = ex.workDir.path
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: work)) ?? []).isEmpty)
+    }
+
+    /// Pruning cached edit exports leaves exports/work (the files of exports being made) alone.
+    @Test func pruningExportsKeepsTheWorkFolder() throws {
+        let dir = Fixtures.tempDir()
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("work"), withIntermediateDirectories: true)
+        for n in 0..<3 { try Data("x".utf8).write(to: dir.appendingPathComponent("\(n).jpg")) }
+        EditService.pruneExports(in: dir, keep: 1)
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        #expect(left.contains("work") && left.count == 2, "\(left)")
+    }
+
     @Test func aFolderExportResumes() async throws {
         let (ex, entries, _) = try library()
         let out = Fixtures.tempDir()

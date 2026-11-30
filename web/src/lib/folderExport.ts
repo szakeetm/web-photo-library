@@ -103,10 +103,17 @@ export async function writeExport(
 	}
 
 	let next = 0;
+	let failed = false;
 	async function worker() {
-		while (next < entries.length) {
+		// one worker giving up ends the export: the others stop after the file they are writing
+		while (next < entries.length && !failed) {
 			const n = next++;
-			await one(n, entries[n]);
+			try {
+				await one(n, entries[n]);
+			} catch (e) {
+				failed = true;
+				throw e;
+			}
 			p.done++;
 			onProgress(p);
 		}

@@ -42,11 +42,12 @@ extension JobRunner {
 
     enum ScanState { case none, queued, running }
 
-    /// A scan of `root` (or of every source) running, else one waiting.
+    /// A scan of `root` (or of every source) running, else one waiting. Only a waiting Detect changes
+    /// covers new changes: Re-index and Rebuild caches don't look for new files.
     func scanState(_ root: String) -> ScanState {
         let scans = active().filter { j in
-            (j.kind == JobKind.reindex.rawValue || j.kind == JobKind.rebuildCaches.rawValue
-                    || (j.kind == JobKind.detectChanges.rawValue && (j.target == nil || j.target == root)))
+            (j.kind == JobKind.detectChanges.rawValue && (j.target == nil || j.target == root))
+                || (j.state == "running" && (j.kind == JobKind.reindex.rawValue || j.kind == JobKind.rebuildCaches.rawValue))
         }
         if scans.contains(where: { $0.state == "running" }) { return .running }
         return scans.isEmpty ? .none : .queued

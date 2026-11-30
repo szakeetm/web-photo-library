@@ -81,6 +81,8 @@ class Pins {
 	private running: Promise<void> | null = null;
 	private rerun = false;
 	private started = false;
+	/** What each finished download covered when it was last checked in full (this session). */
+	private verified = new Map<number, string[]>();
 
 	async start() {
 		if (this.started) return;
@@ -142,6 +144,7 @@ class Pins {
 		const next = { ...this.records };
 		delete next[albumId];
 		this.records = next;
+		this.verified.delete(albumId);
 		await (await db()).delete('pins', albumId);
 		await releasePins(albumId);
 	}
@@ -178,6 +181,8 @@ class Pins {
 	private async reconcileOnce() {
 		if (!app.loaded) return;
 		for (let rec of Object.values(this.records)) {
+			// removed while an earlier download of this pass was running: saving it below would bring it back
+			if (!this.has(rec.albumId)) continue;
 			const target = this.resolve(rec);
 			if (!target) {
 				// The album or folder is gone on the server.
@@ -194,7 +199,13 @@ class Pins {
 			}
 			const album = { id: target.pinId, title: target.title };
 			const urls = target.urls;
+			// A finished download whose photos are the ones checked last time has nothing to do: syncs
+			// arrive every half minute, and a check reads every image's record.
+			const before = this.verified.get(album.id);
+			if (rec.state === 'done' && before && before.length === urls.length && before.every((u, i) => u === urls[i])) continue;
+			this.verified.delete(album.id);
 			await releasePins(album.id, new Set(urls));
+			if (!this.has(album.id)) continue; // removed meanwhile
 			if (!net.online) continue;
 			let done = 0;
 			let bytes = 0;
@@ -218,8 +229,10 @@ class Pins {
 							// Stop and stay "downloading": resumes when the server is back.
 							failed = true;
 							if (e instanceof NetworkError) net.check();
-						} else {
+						} else if (typeof (e as { status?: unknown }).status === 'number') {
 							done++; // a photo the server can't render must not block the album
+						} else {
+							failed = true; // storage is full or unavailable: not downloaded, tried again later
 						}
 					}
 				}
@@ -227,6 +240,7 @@ class Pins {
 			await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 			const current = this.records[album.id];
 			if (!current) continue; // removed meanwhile
+			if (!failed) this.verified.set(album.id, urls);
 			await this.save({
 				...current,
 				title: album.title,

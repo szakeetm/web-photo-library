@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { focusTrap } from '#lib/focusTrap.ts';
+	import { modal } from '#lib/focusTrap.ts';
 	// Jump to a month: every year (newest first) as a calendar of its 12 months with photo counts;
 	// months without photos are greyed out. Opens at the month being looked at.
 	import { onMount } from 'svelte';
@@ -15,22 +15,14 @@
 
 	let panel: HTMLDivElement;
 	onMount(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
-				e.stopPropagation();
-				onClose();
-			}
-		};
-		window.addEventListener('keydown', onKey, true);
 		const cur = panel.querySelector<HTMLElement>('.month.current') ?? panel.querySelector<HTMLElement>('.month:not(:disabled)');
 		cur?.scrollIntoView({ block: 'center' });
 		cur?.focus({ preventScroll: true });
-		return () => window.removeEventListener('keydown', onKey, true);
 	});
 </script>
 
 <div class="scrim" role="presentation" onclick={onClose}></div>
-<div class="panel" bind:this={panel} role="dialog" aria-modal="true" aria-label="Jump to month" {@attach focusTrap}>
+<div class="panel" bind:this={panel} role="dialog" aria-modal="true" aria-label="Jump to month" {@attach modal(onClose)}>
 	<div class="head">
 		<h3>Jump to</h3>
 		<button class="close" onclick={onClose} aria-label="Close">Done</button>

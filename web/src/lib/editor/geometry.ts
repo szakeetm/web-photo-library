@@ -1,8 +1,8 @@
 // Crop / straighten / rotate / flip helpers. Crop rects are normalised to the rotated+flipped frame
 // (the same convention as the shader): the frame is the source turned by `rotate` quarter turns.
-import { frameSize, type Crop, type Recipe } from './recipe';
+import { frameSize, FULL, type Crop, type Recipe } from './recipe';
 
-export const FULL: Crop = { x: 0, y: 0, w: 1, h: 1 };
+export { FULL };
 
 /** True when every corner of `crop` lies on the image after straightening by `angle` degrees. */
 export function cropInside(crop: Crop, angle: number, fw: number, fh: number, eps = 1e-6): boolean {

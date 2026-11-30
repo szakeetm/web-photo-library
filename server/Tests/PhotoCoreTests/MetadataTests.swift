@@ -86,4 +86,14 @@ import GRDB
         let c = try JSONDecoder().decode(DateChange.self, from: Data(#"{"setTo":"2020-01-02T03:04:05Z","tzOffset":3600}"#.utf8))
         #expect(c.shift == 0 && c.setTo == ISO8601DateFormatter().date(from: "2020-01-02T03:04:05Z") && c.tzOffset == 3600 && !c.keepWallClock)
     }
+
+    @Test func acceptsFractionalSecondsAndRefusesWhatIsntADate() throws {
+        let c = try JSONDecoder().decode(DateChange.self, from: Data(#"{"setTo":"2020-01-02T03:04:05.250Z"}"#.utf8))
+        #expect(c.setTo == Date(timeIntervalSince1970: 1_577_934_245.25))
+        // not silently a shift of 0
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(DateChange.self, from: Data(#"{"setTo":"yesterday"}"#.utf8))
+        }
+        #expect(try JSONDecoder().decode(DateChange.self, from: Data(#"{"shift":60}"#.utf8)).setTo == nil)
+    }
 }

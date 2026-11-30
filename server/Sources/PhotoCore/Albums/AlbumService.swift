@@ -126,8 +126,10 @@ public final class AlbumService: Sendable {
             if let order {
                 // Listed ids first in the given order, any others keep their relative order after them.
                 let current = try String.fetchAll(d, sql: "SELECT assetId FROM album_asset WHERE albumId = ? ORDER BY position", arguments: [id])
-                let listed = order.filter(current.contains)
-                let rest = current.filter { !listed.contains($0) }
+                let members = Set(current)
+                let listed = order.filter(members.contains)
+                let listedSet = Set(listed)
+                let rest = current.filter { !listedSet.contains($0) }
                 for (i, a) in (listed + rest).enumerated() {
                     try d.execute(sql: "UPDATE album_asset SET position = ? WHERE albumId = ? AND assetId = ?", arguments: [i, id, a])
                 }

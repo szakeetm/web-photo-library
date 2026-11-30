@@ -23,7 +23,18 @@ if !services.dataLocationMissing {
         do { try services.albums.applyTakeoutArchiveOnce() } catch { print("Takeout archive flags: \(error)") }
     }
 }
+// A shutdown signal stops rclone downloads at once: whoever sent it (a deploy, the Mac app) kills us
+// after a few seconds, maybe before the graceful shutdown below gets to it. The server's own handler
+// (Hummingbird's) still runs that shutdown.
+let shutdownSignals = [SIGTERM, SIGINT].map { sig in
+    signal(sig, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: sig, queue: .global())
+    source.setEventHandler { RcloneProcesses.terminateAll() }
+    source.resume()
+    return source
+}
 let app = buildApplication(services: services, webRoot: webRoot, port: port)
 try await app.runService()
+withExtendedLifetime(shutdownSignals) {}
 // shut down (e.g. by a deploy): a scan's rclone download must not carry on without us
 RcloneProcesses.terminateAll()

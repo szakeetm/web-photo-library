@@ -8,6 +8,7 @@
 	import { Selection } from '#lib/selection.svelte.ts';
 	import PhotoBrowser from '#lib/components/PhotoBrowser.svelte';
 	import TitleBar from '#lib/components/TitleBar.svelte';
+	import SelectButton from '#lib/components/SelectButton.svelte';
 	import FaceAvatar from '#lib/components/FaceAvatar.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 
@@ -29,15 +30,19 @@
 		selection.clear();
 		menu = false;
 		mode = 'photos';
+		faces = [];
 	});
 
-	async function run(work: () => Promise<unknown>) {
+	/** Does a change and reloads; false if it failed (its error was shown). */
+	async function run(work: () => Promise<unknown>): Promise<boolean> {
 		busy = true;
 		try {
 			await work();
 			await app.reload();
+			return true;
 		} catch (e) {
 			alert((e as Error).message);
+			return false;
 		} finally {
 			busy = false;
 		}
@@ -50,8 +55,7 @@
 		// Naming someone with an existing name offers to merge them.
 		const same = name && app.people.find((p) => p.id !== id && p.name?.toLowerCase() === name.toLowerCase());
 		if (same && confirm(`“${same.name}” already exists. Are these the same person? Their photos will be combined.`)) {
-			await run(() => api.mergePeople([id], same.id));
-			goto(`/people/${same.id}`, { replaceState: true });
+			if (await run(() => api.mergePeople([id], same.id))) goto(`/people/${same.id}`, { replaceState: true });
 			return;
 		}
 		await run(() => api.updatePerson(id, { name: name || null }));
@@ -63,8 +67,19 @@
 	}
 
 	async function showFaces() {
+		const of = id;
 		mode = 'faces';
-		faces = await api.personFaces(id);
+		// not the faces of the person shown before (their "Not this person" would act on them)
+		faces = [];
+		try {
+			const list = await api.personFaces(of);
+			if (of === id) faces = list;
+		} catch (e) {
+			if (of === id) {
+				mode = 'photos';
+				alert((e as Error).message);
+			}
+		}
 	}
 
 	async function notThisPerson(f: FaceInfo) {
@@ -81,8 +96,7 @@
 	async function mergeInto(target: number) {
 		const t = app.personById.get(target);
 		if (!confirm(`Combine with ${t?.name ?? 'this person'}? All photos move to ${t?.name ?? 'them'}.`)) return;
-		await run(() => api.mergePeople([id], target));
-		goto(`/people/${target}`, { replaceState: true });
+		if (await run(() => api.mergePeople([id], target))) goto(`/people/${target}`, { replaceState: true });
 	}
 
 	const others = $derived(app.people.filter((p) => p.id !== id && !p.hidden));
@@ -93,9 +107,7 @@
 	{#snippet actions()}
 		{#if person}
 			{#if mode === 'photos' && photos.length}
-				<button class="btn" onclick={() => (selection.active ? selection.clear() : selection.start())}>
-					{selection.active ? 'Cancel' : 'Select'}
-				</button>
+				<SelectButton {selection} />
 			{:else if mode !== 'photos'}
 				<button class="btn" onclick={() => (mode = 'photos')}>Done</button>
 			{/if}

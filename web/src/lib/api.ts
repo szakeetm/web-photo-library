@@ -1,5 +1,6 @@
 // Typed wrappers for the PhotoServer HTTP API.
 import { playsHevc } from './platform';
+import { readBody, serverDown } from './http';
 
 export type ImageFmt = 'heic' | 'jpeg';
 
@@ -569,8 +570,7 @@ function send(path: string, init?: RequestInit) {
 async function handle<T>(res: Response): Promise<T> {
 	const serverApi = Number(res.headers.get('X-API-Version'));
 	if (serverApi) versionListener?.(serverApi, res.status === 426);
-	// Tailscale answers 502 when the Mac is reachable but the server isn't running.
-	else if (res.status >= 502 && res.status <= 504) networkListener?.();
+	else if (serverDown(res)) networkListener?.();
 	if (!res.ok) {
 		let message = res.statusText;
 		try {
@@ -665,6 +665,13 @@ function assemble(res: Response, chunks: Uint8Array[], received: number) {
 	return handle<CatalogSnapshot>(new Response(body, { status: res.status, headers: res.headers }));
 }
 
+/** Fetches the details of photo `id` into `apply`, unless `current()` (the open photo) has moved on
+ *  to another one meanwhile. */
+export async function refreshDetail(id: string, current: () => string, apply: (d: AssetDetail) => void) {
+	const d = await api.asset(id);
+	if (current() === id) apply(d);
+}
+
 export const api = {
 	health: (signal?: AbortSignal) =>
 		call<ServerInfo>('/api/health', { signal }),
@@ -688,18 +695,11 @@ export const api = {
 			}
 			if (!res.ok || !res.body || !onProgress) return await handle<CatalogSnapshot>(res);
 			const total = Number(res.headers.get('content-length')) || 0;
-			const reader = res.body.getReader();
-			const chunks: Uint8Array[] = [];
-			let received = 0;
-			onProgress({ received, total });
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
+			onProgress({ received: 0, total });
+			const { chunks, received } = await readBody(res.body, (received) => {
 				alive();
-				chunks.push(value);
-				received += value.length;
 				onProgress({ received, total });
-			}
+			});
 			return assemble(res, chunks, received);
 		} finally {
 			clearTimeout(timer);

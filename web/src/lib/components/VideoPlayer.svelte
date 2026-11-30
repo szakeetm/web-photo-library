@@ -13,6 +13,7 @@
 	import { app } from '#lib/state.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { formatDuration } from '#lib/video.ts';
+	import { serverDown } from '#lib/http.ts';
 
 	let {
 		asset,
@@ -85,7 +86,7 @@
 			phase = s?.state === 'failed' ? 'failed' : 'unplayable';
 		} else {
 			res.body?.cancel();
-			if (res.status >= 502 && res.status <= 504) {
+			if (serverDown(res)) {
 				phase = 'offline';
 				net.set(false);
 			} else {

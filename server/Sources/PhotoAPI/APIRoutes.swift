@@ -22,15 +22,6 @@ func errorResponse(_ status: HTTPResponse.Status, _ message: String, updateRequi
     (try? json(ErrorBody(error: message, updateRequired: updateRequired), status: status)) ?? Response(status: status)
 }
 
-/// Runs blocking work off the cooperative thread pool.
-func blocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-    try await withCheckedThrowingContinuation { cont in
-        DispatchQueue.global(qos: .userInitiated).async {
-            cont.resume(with: Result { try work() })
-        }
-    }
-}
-
 /// On-demand thumbnail/preview rendering shares the hardware codec; keep a few at a time.
 let renderLimiter = AsyncLimiter(limit: 4)
 /// One upload per content hash at a time.
@@ -163,7 +154,9 @@ struct APIRoutes {
         let api = router.group("api")
 
         api.get("health") { req, _ in
-            try json(Health(ok: true, version: serverVersion, apiVersion: apiVersion,
+            let local = LocalClient.isLocal(req)
+            // settings reads and a file read: off the threads requests share (the app polls this)
+            return try await offCooperativePool { try json(Health(ok: true, version: serverVersion, apiVersion: apiVersion,
                             uploadsConfigured: ((try? services.settings.get(.uploadsPath)).flatMap { $0 }) != nil,
                             webVersion: webVersion,
                             libraryConfigured: ((try? services.settings.get(.libraryPath)).flatMap { $0 }) != nil
@@ -172,123 +165,42 @@ struct APIRoutes {
                                 || !((try? PhotosLibraries.all(services.settings)) ?? []).isEmpty
                                 || !((try? LocalFolders.all(services.settings)) ?? []).isEmpty,
                             mapStyleURL: ((try? services.settings.get(.mapStyleURL)).flatMap { $0 }) ?? Self.defaultMapStyle,
-                            local: LocalClient.isLocal(req),
-                            commit: BuildInfo.current.commit, commitDate: BuildInfo.current.commitDate, dirty: BuildInfo.current.dirty))
+                            local: local,
+                            commit: BuildInfo.current.commit, commitDate: BuildInfo.current.commitDate, dirty: BuildInfo.current.dirty)) }
         }
 
         api.get("settings") { _, _ in try await settingsResponse() }
 
         api.put("settings") { req, ctx in
             let body = try await req.decode(as: SettingsBody.self, context: ctx)
-            if let p = body.libraryPath {
-                var isDir: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue else {
-                    return errorResponse(.badRequest, "Folder does not exist: \(p)")
-                }
-                guard (try? FileManager.default.contentsOfDirectory(atPath: p)) != nil else {
-                    return errorResponse(.badRequest, "Folder is not readable: \(p). Grant PhotoServer Full Disk Access.")
-                }
-                if let hit = try SourcePaths.overlap(p, services.settings, dataDir: services.paths.dataDir, except: [Roots.library]) {
-                    return errorResponse(.badRequest, "The library can't contain \(hit.label), or be inside it.")
-                }
-                try services.settings.set(.libraryPath, p)
+            for p in [body.libraryPath, body.uploadsPath] {
+                if let refused = LocalClient.refusal(forPath: p, req, settings: services.settings) { return refused }
             }
-            if let u = body.uploadsPath {
-                if u.isEmpty {
-                    try services.settings.set(.uploadsPath, nil)
-                } else {
-                    // Sources are never written to, and uploads must not be indexed twice.
-                    if let hit = try SourcePaths.overlap(u, services.settings, dataDir: services.paths.dataDir, except: [Roots.uploads]) {
-                        return errorResponse(.badRequest, "The uploads folder can't contain \(hit.label), or be inside it.")
-                    }
-                    // Symlinks only resolve once the folder exists: create it, re-check the real path,
-                    // and undo the creation if it turns out to be inside the library or data location.
-                    let existed = FileManager.default.fileExists(atPath: u)
-                    if !existed {
-                        var parent = URL(fileURLWithPath: u).deletingLastPathComponent()
-                        while !FileManager.default.fileExists(atPath: parent.path) { parent.deleteLastPathComponent() }
-                        let real = PathOverlap.normalized(parent.path)
-                        let inside = try SourcePaths.all(services.settings, dataDir: services.paths.dataDir).first {
-                            $0.root != Roots.uploads && { let x = PathOverlap.normalized($0.path); return real == x || real.hasPrefix(x + "/") }($0)
-                        }
-                        if let inside {
-                            return errorResponse(.badRequest, "The uploads folder can't be inside \(inside.label).")
-                        }
-                    }
-                    do { try FileManager.default.createDirectory(atPath: u, withIntermediateDirectories: true) } catch {
-                        return errorResponse(.badRequest, "Cannot create \(u).")
-                    }
-                    if let hit = try SourcePaths.overlap(u, services.settings, dataDir: services.paths.dataDir, except: [Roots.uploads]) {
-                        if !existed { try? FileManager.default.removeItem(atPath: u) }
-                        return errorResponse(.badRequest, "The uploads folder can't contain \(hit.label), or be inside it.")
-                    }
-                    guard FileManager.default.isWritableFile(atPath: u) else {
-                        return errorResponse(.badRequest, "The uploads folder is not writable: \(u).")
-                    }
-                    try services.settings.set(.uploadsPath, u)
-                }
-            }
-            if let o = body.ownerLogin { try services.settings.set(.ownerLogin, o.isEmpty ? nil : o) }
-            if let f = body.facesEnabled {
-                try services.settings.set(.facesEnabled, f)
-                if f { services.jobs.enqueueFacesIfNeeded() } else { services.jobs.cancelAll(.faces) }
-            }
-            if let o = body.objectsEnabled {
-                try services.settings.set(.objectsEnabled, o)
-                if o { services.jobs.enqueueObjectsIfNeeded() } else { services.jobs.cancelAll(.objects) }
-            }
-            if let l = body.liveAnalysisEnabled {
-                // off pauses it (what's done stays); on carries on where it stopped
-                try services.settings.set(.liveAnalysisEnabled, l)
-                if l { services.jobs.enqueueLiveAnalysisIfNeeded() } else { services.jobs.cancelAll(.liveAnalysis) }
-            }
-            if let r = body.sourceRefresh {
-                guard try services.jobs.sourceRoots().contains(r.root) else { return errorResponse(.badRequest, "Unknown source") }
-                if let m = r.minutes, !SourceRefresh.choices.contains(m) {
-                    guard m == SourceRefresh.immediate else { return errorResponse(.badRequest, "Unsupported interval") }
-                    guard SourceWatcher.canWatch(r.root) else {
-                        return errorResponse(.badRequest, "A remote source can't be watched: changes made there don't reach this Mac.")
-                    }
-                }
-                var all = try services.settings.get(.sourceRefreshMinutes)
-                all[r.root] = r.minutes
-                try services.settings.set(.sourceRefreshMinutes, all)
-                services.jobs.watcher.sync()
-            }
-            if let g = body.originalsCacheGB {
-                guard (1...10_000).contains(g) else { return errorResponse(.badRequest, "Keep between 1 GB and 10 TB of originals.") }
-                try services.settings.set(.originalsCacheGB, g == RemoteSources.defaultCacheGB ? nil : g)
-            }
-            if let m = body.mapStyleURL {
-                let t = m.trimmingCharacters(in: .whitespaces)
-                if !t.isEmpty, !(t.hasPrefix("https://") || t.hasPrefix("http://")) {
-                    return errorResponse(.badRequest, "The map style must be an http(s) URL.")
-                }
-                try services.settings.set(.mapStyleURL, t.isEmpty ? nil : t)
-            }
+            let routes = self
+            if let refused = try await offCooperativePool({ try routes.applySettings(body) }) { return refused }
             return try await settingsResponse()
         }
 
         api.post("data/move") { req, ctx in
             let body = try await req.decode(as: MoveBody.self, context: ctx)
+            if let refused = LocalClient.refusal(forPath: body.path, req, settings: services.settings) { return refused }
             if services.dataLocationMissing { return errorResponse(.conflict, "The data location is unavailable.") }
             if services.jobs.current() != nil || !services.jobs.active().isEmpty {
-                return errorResponse(.conflict, "Wait for running jobs to finish first.")
+                return Self.jobsBusy
             }
             let target = URL(fileURLWithPath: body.path, isDirectory: true)
             if let up = try services.settings.get(.uploadsPath), PathOverlap.overlaps(up, target.path) {
                 return errorResponse(.badRequest, "The data location can't be inside the uploads folder (or contain it).")
             }
             do {
-                try await blocking {
+                try await offCooperativePool {
                     try DataMover.move(db: services.db, from: services.paths, to: target, bootstrapDir: services.bootstrapDir,
                                        libraryPath: try services.settings.get(.libraryPath))
                 }
             } catch let e as DataMoveError {
                 return errorResponse(.badRequest, e.description)
             }
-            let restart = services.restart
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { restart() }
+            services.restartSoon()
             return try json(MoveResponse(dataDir: target.path, restarting: true))
         }
 
@@ -299,13 +211,12 @@ struct APIRoutes {
         api.post("originals-cache/trim") { _, _ in
             let dataDir = services.paths.dataDir
             let budget = try RemoteSources.cacheBytes(services.settings)
-            try await blocking { OriginalsCache.evict(dataDir: dataDir, budget: budget, force: true) }
+            try await offCooperativePool { OriginalsCache.evict(dataDir: dataDir, budget: budget, force: true) }
             return try await settingsResponse()
         }
 
         api.post("server/restart") { _, _ in
-            let restart = services.restart
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { restart() }
+            services.restartSoon()
             return Response(status: .noContent)
         }
 
@@ -313,8 +224,7 @@ struct APIRoutes {
             // Only used to recover when the configured data folder is gone.
             guard services.dataLocationMissing else { return errorResponse(.conflict, "The data location is available.") }
             try Bootstrap.save(BootstrapConfig(dataDir: nil), in: services.bootstrapDir)
-            let restart = services.restart
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { restart() }
+            services.restartSoon()
             return try json(MoveResponse(dataDir: services.bootstrapDir.path, restarting: true))
         }
 
@@ -349,14 +259,14 @@ struct APIRoutes {
         }
 
         api.get("catalog") { _, _ in
-            let snap = try await blocking { try services.catalog.catalog() }
+            let snap = try await offCooperativePool { try services.catalog.catalog() }
             return try json(snap)
         }
         api.get("catalog/changes") { req, _ in
             let since = req.uri.queryParameters.get("since", as: Int64.self) ?? -1
             let catalogId = req.uri.queryParameters.get("catalog")
             let have = ListHashes(query: req.uri.queryParameters.get("have"))
-            let delta = try await blocking { try services.catalog.changes(since: since, catalogId: catalogId, have: have) }
+            let delta = try await offCooperativePool { try services.catalog.changes(since: since, catalogId: catalogId, have: have) }
             return try json(delta)
         }
         api.get("folders") { _, _ in try json(try services.catalog.folderTree()) }
@@ -372,24 +282,24 @@ struct APIRoutes {
         api.get("takeout-albums") { _, _ in try json(try services.albums.takeoutAlbums()) }
         api.post("takeout-albums/import") { req, ctx in
             let body = try await req.decode(as: TakeoutImport.self, context: ctx)
-            let r = try services.albums.importTakeoutAlbums(keys: Set(body.keys))
+            let r = try await offCooperativePool { try services.albums.importTakeoutAlbums(keys: Set(body.keys)) }
             return try json(TakeoutImportResult(created: r.created, updated: r.updated))
         }
         api.post("albums") { req, ctx in
             let body = try await req.decode(as: NewAlbum.self, context: ctx)
-            return try albumCall { try json(try services.albums.create(title: body.title, assetIds: body.assetIds ?? [])) }
+            return try await albumCall { try json(try services.albums.create(title: body.title, assetIds: body.assetIds ?? [])) }
         }
         api.patch("albums/:album") { req, ctx in
             let body = try await req.decode(as: AlbumPatch.self, context: ctx)
             guard let id = ctx.parameters.get("album", as: Int64.self) else { throw HTTPError(.notFound) }
-            return try albumCall {
+            return try await albumCall {
                 try services.albums.update(id: id, title: body.title, coverAssetId: body.coverAssetId)
                 return try json(try services.albums.list().first { $0.id == id })
             }
         }
         api.delete("albums/:album") { _, ctx in
             guard let id = ctx.parameters.get("album", as: Int64.self) else { throw HTTPError(.notFound) }
-            return try albumCall {
+            return try await albumCall {
                 try services.albums.delete(id: id)
                 return Response(status: .noContent)
             }
@@ -397,7 +307,7 @@ struct APIRoutes {
         api.post("albums/:album/assets") { req, ctx in
             let body = try await req.decode(as: AlbumMembers.self, context: ctx)
             guard let id = ctx.parameters.get("album", as: Int64.self) else { throw HTTPError(.notFound) }
-            return try albumCall {
+            return try await albumCall {
                 try services.albums.modify(id: id, add: body.add ?? [], remove: body.remove ?? [], order: body.order)
                 return try json(try services.albums.list().first { $0.id == id })
             }
@@ -406,7 +316,7 @@ struct APIRoutes {
         // Favourites (batch) and search
         api.patch("assets") { req, ctx in
             let body = try await req.decode(as: FavoriteBody.self, context: ctx)
-            try services.albums.setFavorite(ids: body.ids, favorite: body.favorite)
+            try await offCooperativePool { try services.albums.setFavorite(ids: body.ids, favorite: body.favorite) }
             return Response(status: .noContent)
         }
         @Sendable func validIds(_ ids: [String]) -> Bool { ids.allSatisfy { $0.count == 64 && $0.allSatisfy(\.isHexDigit) } }
@@ -415,7 +325,7 @@ struct APIRoutes {
             guard let body = try? await req.decode(as: ArchiveBody.self, context: ctx), validIds(body.ids) else {
                 return Response(status: .badRequest)
             }
-            try services.albums.setArchived(ids: body.ids, archived: body.archived)
+            try await offCooperativePool { try services.albums.setArchived(ids: body.ids, archived: body.archived) }
             return Response(status: .noContent)
         }
         // Keep Live Photos as stills (batch): database only; the app and exports leave the motion clip out
@@ -423,7 +333,7 @@ struct APIRoutes {
             guard let body = try? await req.decode(as: StillBody.self, context: ctx), validIds(body.ids) else {
                 return Response(status: .badRequest)
             }
-            try services.albums.setStillOnly(ids: body.ids, still: body.still)
+            try await offCooperativePool { try services.albums.setStillOnly(ids: body.ids, still: body.still) }
             return Response(status: .noContent)
         }
         // Dates the user set (database only; exports write them into the copy)
@@ -432,7 +342,7 @@ struct APIRoutes {
                 return errorResponse(.badRequest, "Invalid date change.")
             }
             let meta = MetadataService(db: services.db)
-            do { try await blocking { try meta.change(ids: body.ids, body.change) } } catch let e as MetadataError {
+            do { try await offCooperativePool { try meta.change(ids: body.ids, body.change) } } catch let e as MetadataError {
                 return errorResponse(.badRequest, e.description)
             }
             return try json(try services.catalog.catalogAssets(ids: body.ids))
@@ -442,12 +352,12 @@ struct APIRoutes {
                 throw HTTPError(.badRequest)
             }
             let meta = MetadataService(db: services.db)
-            try await blocking { try meta.revert(ids: body.ids) }
+            try await offCooperativePool { try meta.revert(ids: body.ids) }
             return try json(try services.catalog.catalogAssets(ids: body.ids))
         }
         api.get("search") { req, _ in
             let q = req.uri.queryParameters.get("q") ?? ""
-            let ids = try await blocking { try services.albums.search(q) }
+            let ids = try await offCooperativePool { try services.albums.search(q) }
             return try json(SearchResult(ids: ids))
         }
 
@@ -458,19 +368,19 @@ struct APIRoutes {
             let body = try await req.decode(as: NewPerson.self, context: ctx)
             let name = body.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return errorResponse(.badRequest, "A name is required.") }
-            return try peopleCall { try json(Created(id: try faces.createPerson(name: name, faceIds: body.faceIds))) }
+            return try await peopleCall { try json(Created(id: try faces.createPerson(name: name, faceIds: body.faceIds))) }
         }
         api.patch("people/:person") { req, ctx in
             guard let id = ctx.parameters.get("person", as: Int64.self) else { throw HTTPError(.notFound) }
             let body = try await req.decode(as: PersonPatch.self, context: ctx)
-            return try peopleCall {
+            return try await peopleCall {
                 try faces.update(personId: id, name: body.name, hidden: body.hidden, coverFaceId: body.coverFaceId)
                 return Response(status: .noContent)
             }
         }
         api.post("people/merge") { req, ctx in
             let body = try await req.decode(as: MergeBody.self, context: ctx)
-            return try peopleCall {
+            return try await peopleCall {
                 try faces.merge(sources: body.ids, into: body.into)
                 return Response(status: .noContent)
             }
@@ -482,7 +392,7 @@ struct APIRoutes {
         api.patch("faces/:face") { req, ctx in
             guard let id = ctx.parameters.get("face", as: Int64.self) else { throw HTTPError(.notFound) }
             let body = try await req.decode(as: FacePatch.self, context: ctx)
-            return try peopleCall {
+            return try await peopleCall {
                 try faces.assign(faceId: id, to: body.personId)
                 return Response(status: .noContent)
             }
@@ -493,10 +403,10 @@ struct APIRoutes {
             var preview = store.url(id: f.assetId, kind: .preview, format: .heic)
             if !store.exists(id: f.assetId, kind: .preview, format: .heic) {
                 guard let src = try await services.catalog.originals.file(f.assetId) else { throw HTTPError(.notFound) }
-                preview = try await renderLimiter.run { try await blocking { try store.ensure(id: f.assetId, source: src, kind: .preview, format: .heic) } }
+                preview = try await renderLimiter.run { try await offCooperativePool { try store.ensure(id: f.assetId, source: src, kind: .preview, format: .heic) } }
             }
             let base = preview
-            let url = try await renderLimiter.run { try await blocking { try faces.thumbnail(faceId: id, preview: base, cacheDir: store.cacheDir) } }
+            let url = try await renderLimiter.run { try await offCooperativePool { try faces.thumbnail(faceId: id, preview: base, cacheDir: store.cacheDir) } }
             let body = try await fileIO.loadFile(path: url.path, context: ctx)
             return Response(status: .ok, headers: [.contentType: "image/jpeg", .cacheControl: "public, max-age=31536000, immutable"], body: body)
         }
@@ -515,20 +425,20 @@ struct APIRoutes {
             }
             let edits = services.edits
             return try await editCall {
-                let asset = try await renderLimiter.run { try await blocking { try edits.save(id: id, recipe: body.recipe) } }
+                let asset = try await renderLimiter.run { try await offCooperativePool { try edits.save(id: id, recipe: body.recipe) } }
                 return try json(Edited(asset: asset))
             }
         }
         api.post("assets/:id/revert") { _, ctx in
             guard let id = validId(ctx) else { throw HTTPError(.notFound) }
             let edits = services.edits
-            return try await editCall { try json(Edited(asset: try await blocking { try edits.revert(id: id) })) }
+            return try await editCall { try json(Edited(asset: try await offCooperativePool { try edits.revert(id: id) })) }
         }
         api.post("assets/:id/auto-enhance") { _, ctx in
             guard let id = validId(ctx) else { throw HTTPError(.notFound) }
             if try isVideo(id) { return Self.notEditable }
             let edits = services.edits
-            return try await editCall { try json(AutoRecipe(recipe: try await blocking { try edits.autoEnhance(id: id) })) }
+            return try await editCall { try json(AutoRecipe(recipe: try await offCooperativePool { try edits.autoEnhance(id: id) })) }
         }
         // One photo or video with its edits, at full resolution: pixel edits rendered, an adjusted date
         // written in without re-encoding, a video trimmed without re-encoding.
@@ -537,27 +447,15 @@ struct APIRoutes {
             let format = req.uri.queryParameters.get("fmt").flatMap(ImageFormat.init(rawValue:)) ?? .jpeg
             let exporter = ExportService(db: services.db, catalog: services.catalog, edits: services.edits, ffmpeg: services.ffmpeg,
                                          cacheDir: services.paths.cacheDir)
+            ExportWork.sweep(services.paths.cacheDir)
             return try await editCall {
-                guard let f = try await renderLimiter.run({ try await exporter.editedFile(id: id, format: format) }) else {
+                // the original first (maybe a download from a remote): a render slot is only held to render
+                _ = try await services.catalog.originals.file(id)
+                guard let f = try await renderingSlot(if: rendersOnExport(id), { try await exporter.editedFile(id: id, format: format) }) else {
                     throw EditError.notFound
                 }
-                let body: ResponseBody
-                if f.temporary {
-                    // a file made for this request: stream it, then delete it
-                    let url = f.url
-                    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
-                    body = ResponseBody(contentLength: size) { writer in
-                        defer { try? FileManager.default.removeItem(at: url) }
-                        let handle = try FileHandle(forReadingFrom: url)
-                        defer { try? handle.close() }
-                        while let chunk = try handle.readChunk(upToCount: 1 << 20), !chunk.isEmpty {
-                            try await writer.write(ByteBuffer(data: chunk))
-                        }
-                        try await writer.finish(nil)
-                    }
-                } else {
-                    body = try await fileIO.loadFile(path: f.url.path, context: ctx)
-                }
+                // a file made for this request is deleted once sent
+                let body = f.temporary ? streamedFile(f.url, delete: true) : try await fileIO.loadFile(path: f.url.path, context: ctx)
                 return Response(status: .ok, headers: [
                     .contentType: contentType(forExtension: f.url.pathExtension),
                     .contentDisposition: "attachment; filename*=UTF-8''\(percentEncoded(f.name))",
@@ -581,11 +479,8 @@ struct APIRoutes {
         @Sendable func trashCall(_ work: @escaping @Sendable () throws -> [String], purged: Bool = false) async throws -> Response {
             let services = self.services
             do {
-                let ids = try await blocking(work)
-                if purged {
-                    let store = services.derivatives()
-                    for id in ids { store.remove(id: id); services.videos.remove(id: id) }
-                }
+                let ids = try await offCooperativePool(work)
+                if purged { services.removeDerivatives(of: ids) }
                 return try json(DeleteResponse(deleted: ids))
             } catch let e as UploadDeleteError {
                 switch e {
@@ -607,7 +502,7 @@ struct APIRoutes {
         }
         // Nothing leaves the Trash on its own: uploads are deleted only by hand
         api.get("trash") { _, _ in
-            let items = try await blocking { try PhotoTrash.list(db: db) }
+            let items = try await offCooperativePool { try PhotoTrash.list(db: db) }
             var res = try json(items)
             res.headers[.cacheControl] = "no-store"
             return res
@@ -628,17 +523,17 @@ struct APIRoutes {
 
         // Duplicates (photos that look the same, or nearly)
         let duplicates = DuplicateService(db: services.db)
-        api.get("duplicates") { _, _ in try json(try await blocking { try duplicates.groups() }) }
+        api.get("duplicates") { _, _ in try json(try await offCooperativePool { try duplicates.groups() }) }
         api.post("duplicates/dismiss") { req, ctx in
             guard let body = try? await req.decode(as: DismissBody.self, context: ctx), body.key.count < 64 else { throw HTTPError(.badRequest) }
-            try await blocking { try duplicates.dismiss(key: body.key) }
+            try await offCooperativePool { try duplicates.dismiss(key: body.key) }
             return Response(status: .noContent)
         }
         api.post("duplicates/merge") { req, ctx in
             guard let body = try? await req.decode(as: KeepDuplicateBody.self, context: ctx), validIds([body.keep] + body.others) else {
                 throw HTTPError(.badRequest)
             }
-            try await blocking { try duplicates.merge(keep: body.keep, others: body.others) }
+            try await offCooperativePool { try duplicates.merge(keep: body.keep, others: body.others) }
             return Response(status: .noContent)
         }
 
@@ -672,7 +567,7 @@ struct APIRoutes {
         api.get("assets/:id/original/where") { _, ctx in
             guard let id = validId(ctx) else { throw HTTPError(.notFound) }
             let store = services.catalog.originals
-            let remote = try await blocking { try store.pendingFetch(id: id) }
+            let remote = try await offCooperativePool { try store.pendingFetch(id: id) }
             return try json(OriginalWhere(onMac: remote == nil, remote: remote.map { Self.remoteName($0.path) }))
         }
 
@@ -704,7 +599,7 @@ struct APIRoutes {
                 data = made
             } else {
                 guard let source = try await services.catalog.originals.file(id) else { throw HTTPError(.notFound) }
-                data = try await renderLimiter.run { try await blocking { try store.ensureGainMap(id: id, source: source) } }
+                data = try await renderLimiter.run { try await offCooperativePool { try store.ensureGainMap(id: id, source: source) } }
             }
             guard let data else { return Response(status: .noContent, headers: [.cacheControl: cache]) }
             return Response(status: .ok, headers: [.contentType: "application/octet-stream", .cacheControl: cache],
@@ -749,19 +644,28 @@ struct APIRoutes {
                 try await services.db.writer.write { d in
                     try d.execute(sql: "UPDATE trash SET forever = 0 WHERE assetId = ? AND virtual = 1", arguments: [received.sha256])
                 }
-                _ = try PhotoTrash.restore(ids: [received.sha256], db: services.db, uploadsRoot: root)
-                if let existing = try services.catalog.catalogAsset(id: received.sha256) {
+                // file moves, database writes and reading the file: off the threads requests share
+                enum Checked: Sendable { case duplicate(CatalogAsset), notAnImage, new(finalName: String, meta: ResolvedMetadata) }
+                let checked = try await offCooperativePool { () -> Checked in
+                    _ = try PhotoTrash.restore(ids: [received.sha256], db: services.db, uploadsRoot: root)
+                    if let existing = try services.catalog.catalogAsset(id: received.sha256) { return .duplicate(existing) }
+                    guard let probe = ImageProbe.probe(url: received.tempURL),
+                          let finalName = UploadPlacer.filename(name, mime: probe.mime) else { return .notAnImage }
+                    return .new(finalName: finalName,
+                                meta: MetadataResolver.resolve(probe: probe, sidecar: nil, fileMTime: clientMTime ?? Date(), serverTZ: .current))
+                }
+                let finalName: String, meta: ResolvedMetadata
+                switch checked {
+                case .duplicate(let existing):
                     try? FileManager.default.removeItem(at: received.tempURL)
                     return try json(UploadResponse(asset: existing, duplicate: true))
-                }
-                guard let probe = ImageProbe.probe(url: received.tempURL),
-                      let finalName = UploadPlacer.filename(name, mime: probe.mime) else {
+                case .notAnImage:
                     try? FileManager.default.removeItem(at: received.tempURL)
                     return errorResponse(.unsupportedMediaType, UploadError.notAnImage.description)
+                case .new(let n, let m): (finalName, meta) = (n, m)
                 }
-                let meta = MetadataResolver.resolve(probe: probe, sidecar: nil, fileMTime: clientMTime ?? Date(), serverTZ: .current)
                 let asset: CatalogAsset? = try await renderLimiter.run {
-                    try await blocking {
+                    try await offCooperativePool {
                         let rel = try UploadPlacer.place(temp: received.tempURL, uploadsRoot: root, source: source, name: finalName,
                                                          takenAt: meta.takenAt, tzOffset: meta.tzOffset)
                         let fileURL = root.appendingPathComponent(rel)
@@ -785,6 +689,98 @@ struct APIRoutes {
         }
     }
 
+    /// Saves the settings a PUT /settings names (blocking: file checks, database writes); the error to
+    /// answer with when one is refused, nil when all were saved.
+    func applySettings(_ body: SettingsBody) throws -> Response? {
+        if let p = body.libraryPath {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue else {
+                return errorResponse(.badRequest, "Folder does not exist: \(p)")
+            }
+            guard (try? FileManager.default.contentsOfDirectory(atPath: p)) != nil else {
+                return errorResponse(.badRequest, "Folder is not readable: \(p). Grant PhotoServer Full Disk Access.")
+            }
+            if let hit = try SourcePaths.overlap(p, services.settings, dataDir: services.paths.dataDir, except: [Roots.library]) {
+                return errorResponse(.badRequest, "The library can't contain \(hit.label), or be inside it.")
+            }
+            try services.settings.set(.libraryPath, p)
+        }
+        if let u = body.uploadsPath {
+            if u.isEmpty {
+                try services.settings.set(.uploadsPath, nil)
+            } else {
+                // Sources are never written to, and uploads must not be indexed twice.
+                if let hit = try SourcePaths.overlap(u, services.settings, dataDir: services.paths.dataDir, except: [Roots.uploads]) {
+                    return errorResponse(.badRequest, "The uploads folder can't contain \(hit.label), or be inside it.")
+                }
+                // Symlinks only resolve once the folder exists: create it, re-check the real path,
+                // and undo the creation if it turns out to be inside the library or data location.
+                let existed = FileManager.default.fileExists(atPath: u)
+                if !existed {
+                    var parent = URL(fileURLWithPath: u).deletingLastPathComponent()
+                    while !FileManager.default.fileExists(atPath: parent.path) { parent.deleteLastPathComponent() }
+                    let real = PathOverlap.normalized(parent.path)
+                    let inside = try SourcePaths.all(services.settings, dataDir: services.paths.dataDir).first {
+                        $0.root != Roots.uploads && { let x = PathOverlap.normalized($0.path); return real == x || real.hasPrefix(x + "/") }($0)
+                    }
+                    if let inside {
+                        return errorResponse(.badRequest, "The uploads folder can't be inside \(inside.label).")
+                    }
+                }
+                do { try FileManager.default.createDirectory(atPath: u, withIntermediateDirectories: true) } catch {
+                    return errorResponse(.badRequest, "Cannot create \(u).")
+                }
+                if let hit = try SourcePaths.overlap(u, services.settings, dataDir: services.paths.dataDir, except: [Roots.uploads]) {
+                    if !existed { try? FileManager.default.removeItem(atPath: u) }
+                    return errorResponse(.badRequest, "The uploads folder can't contain \(hit.label), or be inside it.")
+                }
+                guard FileManager.default.isWritableFile(atPath: u) else {
+                    return errorResponse(.badRequest, "The uploads folder is not writable: \(u).")
+                }
+                try services.settings.set(.uploadsPath, u)
+            }
+        }
+        if let o = body.ownerLogin { try services.settings.set(.ownerLogin, o.isEmpty ? nil : o) }
+        if let f = body.facesEnabled {
+            try services.settings.set(.facesEnabled, f)
+            if f { services.jobs.enqueueFacesIfNeeded() } else { services.jobs.cancelAll(.faces) }
+        }
+        if let o = body.objectsEnabled {
+            try services.settings.set(.objectsEnabled, o)
+            if o { services.jobs.enqueueObjectsIfNeeded() } else { services.jobs.cancelAll(.objects) }
+        }
+        if let l = body.liveAnalysisEnabled {
+            // off pauses it (what's done stays); on carries on where it stopped
+            try services.settings.set(.liveAnalysisEnabled, l)
+            if l { services.jobs.enqueueLiveAnalysisIfNeeded() } else { services.jobs.cancelAll(.liveAnalysis) }
+        }
+        if let r = body.sourceRefresh {
+            guard try services.jobs.sourceRoots().contains(r.root) else { return errorResponse(.badRequest, "Unknown source") }
+            if let m = r.minutes, !SourceRefresh.choices.contains(m) {
+                guard m == SourceRefresh.immediate else { return errorResponse(.badRequest, "Unsupported interval") }
+                guard SourceWatcher.canWatch(r.root) else {
+                    return errorResponse(.badRequest, "A remote source can't be watched: changes made there don't reach this Mac.")
+                }
+            }
+            var all = try services.settings.get(.sourceRefreshMinutes)
+            all[r.root] = r.minutes
+            try services.settings.set(.sourceRefreshMinutes, all)
+            services.jobs.watcher.sync()
+        }
+        if let g = body.originalsCacheGB {
+            guard (1...10_000).contains(g) else { return errorResponse(.badRequest, "Keep between 1 GB and 10 TB of originals.") }
+            try services.settings.set(.originalsCacheGB, g == RemoteSources.defaultCacheGB ? nil : g)
+        }
+        if let m = body.mapStyleURL {
+            let t = m.trimmingCharacters(in: .whitespaces)
+            if !t.isEmpty, !(t.hasPrefix("https://") || t.hasPrefix("http://")) {
+                return errorResponse(.badRequest, "The map style must be an http(s) URL.")
+            }
+            try services.settings.set(.mapStyleURL, t.isEmpty ? nil : t)
+        }
+        return nil
+    }
+
     func percentEncoded(_ name: String) -> String {
         name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_.~"))) ?? "photo"
     }
@@ -802,18 +798,31 @@ struct APIRoutes {
         }
     }
 
-    func peopleCall(_ work: () throws -> Response) throws -> Response {
-        do { return try work() } catch PeopleError.notFound {
+    /// Database writes (and the answer read after them) off the threads requests share.
+    func peopleCall(_ work: @escaping @Sendable () throws -> Response) async throws -> Response {
+        do { return try await offCooperativePool(work) } catch PeopleError.notFound {
             return errorResponse(.notFound, PeopleError.notFound.description)
         }
     }
 
-    func albumCall(_ work: () throws -> Response) throws -> Response {
-        do { return try work() } catch AlbumError.notFound {
+    func albumCall(_ work: @escaping @Sendable () throws -> Response) async throws -> Response {
+        do { return try await offCooperativePool(work) } catch AlbumError.notFound {
             return errorResponse(.notFound, AlbumError.notFound.description)
         } catch AlbumError.emptyTitle {
             return errorResponse(.badRequest, AlbumError.emptyTitle.description)
         }
+    }
+
+    /// Runs `work` in one of the few render slots when it renders (`limit`), else right away.
+    func renderingSlot<T: Sendable>(if limit: Bool, _ work: @Sendable () async throws -> T) async throws -> T {
+        limit ? try await renderLimiter.run(work) : try await work()
+    }
+
+    /// Whether exporting the photo renders pixels (its edits, at full size). Writing a date into a copy
+    /// or cutting a video copies bytes and doesn't take a render slot.
+    func rendersOnExport(_ id: String) throws -> Bool {
+        guard let a = try services.catalog.record(id: id) else { return false }
+        return a.kind != "video" && a.editVersion > 0
     }
 
     static var notEditable: Response { errorResponse(.badRequest, "Videos can't be edited.") }
@@ -840,7 +849,7 @@ struct APIRoutes {
             } else {
                 guard let source = try await services.catalog.originals.file(id) else { throw HTTPError(.notFound) }
                 let made = try await renderLimiter.run {
-                    try await blocking { try store.ensurePoster(id: id, source: source, format: format, ffmpeg: services.ffmpeg) }
+                    try await offCooperativePool { try store.ensurePoster(id: id, source: source, format: format, ffmpeg: services.ffmpeg) }
                 }
                 url = kind == .thumb ? made.thumb : made.preview
             }
@@ -855,12 +864,12 @@ struct APIRoutes {
                 guard let recipe = try services.edits.recipe(id: id, version: ev) else { throw HTTPError(.notFound) }
                 let edits = services.edits
                 try await renderLimiter.run {
-                    try await blocking { try edits.ensureRendered(id: id, version: ev, recipe: recipe, source: source, formats: [format]) }
+                    try await offCooperativePool { try edits.ensureRendered(id: id, version: ev, recipe: recipe, source: source, formats: [format]) }
                 }
                 url = store.url(id: id, kind: kind, editVersion: ev, format: format)
             } else {
                 url = try await renderLimiter.run {
-                    try await blocking { try store.ensure(id: id, source: source, kind: kind, editVersion: ev, format: format) }
+                    try await offCooperativePool { try store.ensure(id: id, source: source, kind: kind, editVersion: ev, format: format) }
                 }
             }
         }
@@ -875,7 +884,7 @@ struct APIRoutes {
     /// thousands of files), so it runs off the threads requests share.
     func settingsResponse() async throws -> Response {
         let routes = self
-        return try await blocking { try routes.settingsResponseNow() }
+        return try await offCooperativePool { try routes.settingsResponseNow() }
     }
 
     func settingsResponseNow() throws -> Response {
@@ -887,6 +896,7 @@ struct APIRoutes {
         let analysis = try JobRunner.analysisCounts(services.db)
         let live = try LiveAnalysis.counts(services.db)
         let counts = try RemoteSources.fileCounts(services.db)
+        let scans = try s.get(.sourceScans)
         let cacheParts = services.derivatives().sizeByFolder().filter { $0.bytes > 0 }.map { CachePart(name: $0.name, bytes: $0.bytes) }
         return try json(SettingsResponse(libraryPath: try s.get(.libraryPath), uploadsPath: try s.get(.uploadsPath), ownerLogin: try s.get(.ownerLogin),
                                          dataDir: services.paths.dataDir.path, cacheBytes: cacheParts.reduce(0) { $0 + $1.bytes },
@@ -897,41 +907,38 @@ struct APIRoutes {
                                          mapStyleURL: try s.get(.mapStyleURL), defaultMapStyleURL: Self.defaultMapStyle,
                                          analysisPending: analysis.pending, analysisTotal: analysis.total,
                                          liveAnalysisEnabled: try s.get(.liveAnalysisEnabled), liveAnalysisDone: live.done, liveAnalysisTotal: live.total,
-                                         rclone: RcloneInfo.current(), remoteSources: try sourceInfos(), photosLibraries: try photosInfos(),
-                                         localFolders: try localFolderInfos(),
+                                         rclone: RcloneInfo.current(), remoteSources: try sourceInfos(counts, scans), photosLibraries: try photosInfos(counts, scans),
+                                         localFolders: try localFolderInfos(counts, scans),
                                          libraryFiles: counts[Roots.library]?.0 ?? 0,
-                                         libraryLastScan: try s.get(.sourceScans).first { $0.root == Roots.library },
+                                         libraryLastScan: scans.first { $0.root == Roots.library },
                                          uploadsFiles: counts[Roots.uploads]?.0 ?? 0, uploadsBytes: counts[Roots.uploads]?.1 ?? 0,
-                                         uploadsLastScan: try s.get(.sourceScans).first { $0.root == Roots.uploads },
+                                         uploadsLastScan: scans.first { $0.root == Roots.uploads },
                                          originalsCacheGB: try s.get(.originalsCacheGB) ?? RemoteSources.defaultCacheGB,
                                          originalsCacheBytes: OriginalsCache.size(dataDir: services.paths.dataDir),
                                          sourceRefreshMinutes: try s.get(.sourceRefreshMinutes), refreshChoices: SourceRefresh.choices,
                                          watchableSources: ((try? services.jobs.sourceRoots()) ?? []).filter(SourceWatcher.canWatch)))
     }
 
-    func localFolderInfos() throws -> [LocalFolderInfo] {
-        let counts = try RemoteSources.fileCounts(services.db)
-        let scans = try services.settings.get(.sourceScans)
+    /// Files and bytes indexed per root (`RemoteSources.fileCounts`).
+    typealias RootCounts = [String: (Int, Int64)]
+
+    func localFolderInfos(_ counts: RootCounts, _ scans: [SourceScan]) throws -> [LocalFolderInfo] {
         return try LocalFolders.all(services.settings).map { f in
             LocalFolderInfo(id: f.id, path: f.path, root: f.root, title: f.title, files: counts[f.root]?.0 ?? 0,
                             bytes: counts[f.root]?.1 ?? 0, lastScan: scans.first { $0.root == f.root })
         }
     }
 
-    func photosInfos() throws -> [PhotosLibraryInfo] {
-        let counts = try RemoteSources.fileCounts(services.db)
+    func photosInfos(_ counts: RootCounts, _ scans: [SourceScan]) throws -> [PhotosLibraryInfo] {
         let stats = try services.settings.get(.photosLibraryStats)
-        let scans = try services.settings.get(.sourceScans)
         return try PhotosLibraries.all(services.settings).map { p in
             PhotosLibraryInfo(id: p.id, path: p.path, root: p.root, title: p.title, files: counts[p.root]?.0 ?? 0,
                               bytes: counts[p.root]?.1 ?? 0, stats: stats.first { $0.root == p.root }, lastScan: scans.first { $0.root == p.root })
         }
     }
 
-    func sourceInfos() throws -> [SourceInfo] {
+    func sourceInfos(_ counts: RootCounts, _ scans: [SourceScan]) throws -> [SourceInfo] {
         let sources = try RemoteSources.all(services.settings)
-        let counts = try RemoteSources.fileCounts(services.db)
-        let scans = try services.settings.get(.sourceScans)
         return sources.map { s in SourceInfo(id: s.id, path: s.path, root: s.root, title: s.title,
                                              files: counts[s.root]?.0 ?? 0, bytes: counts[s.root]?.1 ?? 0,
                                              lastScan: scans.first { $0.root == s.root }) }

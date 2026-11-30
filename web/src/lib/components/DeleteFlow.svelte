@@ -24,6 +24,11 @@
 		if (!deleteFlow.pending) return;
 		// the question takes these keys (Escape must not also end selecting behind it)
 		if (e.key === 'Escape' || e.key === 'Enter') {
+			// Enter on Cancel or the checkbox is theirs, not a yes
+			if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button, input')) {
+				e.stopPropagation(); // still not for the page behind
+				return;
+			}
 			e.preventDefault();
 			e.stopPropagation();
 			deleteFlow.answer(e.key === 'Enter');

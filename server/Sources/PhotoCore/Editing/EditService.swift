@@ -215,26 +215,17 @@ public final class EditService: Sendable {
             props[kCGImagePropertyMakerAppleDictionary] = ["17": cid]
         }
         if let date { MetadataRewriter.dateProperties(date.0, tzOffset: date.1, into: &props) }
-        for (k, v) in hdr.imageProperties { props[k] = v }
+        hdr.add(to: &props)
         props[kCGImagePropertyOrientation] = 1
         props[kCGImageDestinationLossyCompressionQuality] = format == .heic ? 0.85 : 0.92
-        let tmp = target.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
-        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, (format == .heic ? UTType.heic : UTType.jpeg).identifier as CFString, 1, nil) else {
-            throw DerivativeError.encodeFailed(target.path)
-        }
-        CGImageDestinationAddImage(dest, image, props as CFDictionary)
-        for map in hdr.gainMaps { CGImageDestinationAddAuxiliaryDataInfo(dest, map.type, map.info as CFDictionary) }
-        guard CGImageDestinationFinalize(dest) else {
-            try? FileManager.default.removeItem(at: tmp)
-            throw DerivativeError.encodeFailed(target.path)
-        }
-        _ = try FileManager.default.replaceItemAt(target, withItemAt: tmp)
+        try DerivativeStore.encode(image, as: format == .heic ? .heic : .jpeg, properties: props, gainMaps: hdr.gainMaps, to: target)
     }
 
     static func pruneExports(in dir: URL, keep: Int) {
         let fm = FileManager.default
-        let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-            .filter { !$0.lastPathComponent.hasPrefix(".") }
+        let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey])) ?? [])
+            // files only: exports/work holds the temporary files of exports being made
+            .filter { !$0.lastPathComponent.hasPrefix(".") && (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true }
             .sorted {
                 let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast

@@ -7,6 +7,7 @@
 	import { net } from '#lib/net.svelte.ts';
 	import { deviceThumbs } from '#lib/deviceThumbs.svelte.ts';
 	import Icon from './Icon.svelte';
+	import LiveIcon from './LiveIcon.svelte';
 
 	let {
 		id,
@@ -187,13 +188,7 @@
 	{#if asset?.fav}<span class="fav">♥</span>{/if}
 	{#if stillMarks && asset?.st}
 		<span class="still" title="Kept as still photo" aria-label="Kept as still photo">
-			<svg viewBox="0 0 24 24" width={Math.min(18, Math.max(12, size / 9))} height={Math.min(18, Math.max(12, size / 9))} aria-hidden="true"
-				fill="none" stroke="currentColor" stroke-width="1.8">
-				<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
-				<circle cx="12" cy="12" r="6" />
-				<circle cx="12" cy="12" r="9.5" stroke-dasharray="1.4 2" />
-				<path d="M4 20L20 4" stroke-width="2" stroke-linecap="round" />
-			</svg>
+			<LiveIcon off size={Math.min(18, Math.max(12, size / 9))} stroke={1.8} />
 		</span>
 	{/if}
 	{#if asset?.dur != null}<span class="dur">{formatDuration(asset.tr ? asset.tr[1] - asset.tr[0] : asset.dur)}</span>{/if}

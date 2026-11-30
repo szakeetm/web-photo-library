@@ -52,11 +52,6 @@ public final class FaceService: Sendable {
 
     static func blob(_ v: [Float]) -> Data { v.withUnsafeBufferPointer { Data(buffer: $0) } }
     static func vector(_ d: Data) -> [Float] { d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) } }
-    static func dot(_ a: [Float], _ b: [Float]) -> Float {
-        var s: Float = 0
-        for i in 0..<min(a.count, b.count) { s += a[i] * b[i] }
-        return s
-    }
     static func normalized(_ v: [Float]) -> [Float] {
         let n = sqrt(v.reduce(0) { $0 + $1 * $1 })
         return n > 0 ? v.map { $0 / n } : v
@@ -129,7 +124,7 @@ public final class FaceService: Sendable {
     static func bestPerson(for v: [Float], quality: Double, centroids: [Int64: [Float]], rejected: Set<Int64>) -> Int64? {
         var best: (id: Int64, s: Float)?, second: Float = -1
         for (id, c) in centroids where !rejected.contains(id) {
-            let s = dot(v, c)
+            let s = FaceClustering.dot(v, c)
             if s > (best?.s ?? -1) {
                 second = max(second, best?.s ?? -1)
                 best = (id, s)
@@ -372,12 +367,7 @@ public final class FaceService: Sendable {
         let rect = CGRect(x: min(max(0, cx - side / 2), W - side), y: min(max(0, cy - side / 2), H - side), width: side, height: side).integral
         guard let crop = image.cropping(to: rect) else { throw PeopleError.notFound }
         let out = try DerivativeStore.downscaled(image: crop, maxPixel: 256)
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let tmp = target.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
-        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { throw PeopleError.notFound }
-        CGImageDestinationAddImage(dest, out, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { throw PeopleError.notFound }
-        _ = try FileManager.default.replaceItemAt(target, withItemAt: tmp)
+        try DerivativeStore.encode(out, as: .jpeg, properties: [kCGImageDestinationLossyCompressionQuality: 0.85], to: target)
         return target
     }
 }

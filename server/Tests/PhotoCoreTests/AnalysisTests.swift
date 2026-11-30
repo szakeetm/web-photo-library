@@ -94,7 +94,7 @@ import GRDB
     @Test func twoRealCaptureDatesThatDifferAreNotTheSamePicture() {
         let t = Date(timeIntervalSince1970: 1_700_000_000)
         func e(_ taken: Date, dated: Bool) -> DuplicateService.Entry {
-            .init(id: "x", dhash: 0, print: [], taken: taken, dated: dated, aspect: 1)
+            .init(id: "x", dhash: 0, taken: taken, dated: dated, aspect: 1)
         }
         #expect(DuplicateService.datesAllow(e(t, dated: true), e(t.addingTimeInterval(5), dated: true)))     // within 5 s
         #expect(!DuplicateService.datesAllow(e(t, dated: true), e(t.addingTimeInterval(6), dated: true)))    // another shot

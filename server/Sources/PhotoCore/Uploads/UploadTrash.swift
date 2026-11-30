@@ -123,16 +123,49 @@ public enum UploadTrash {
 
     /// `rel`, or `name (2).ext`… when something else already took that place.
     static func freeRel(_ rel: String, root: URL) -> String {
-        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(rel).path) else { return rel }
         let dir = (rel as NSString).deletingLastPathComponent
-        let name = (rel as NSString).lastPathComponent
-        let ext = (name as NSString).pathExtension, stem = (name as NSString).deletingPathExtension
-        for n in 2... {
-            let candidate = ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)"
-            let r = dir.isEmpty ? candidate : dir + "/" + candidate
-            if !FileManager.default.fileExists(atPath: root.appendingPathComponent(r).path) { return r }
+        let name = UploadPlacer.freeName((rel as NSString).lastPathComponent, in: root.appendingPathComponent(dir, isDirectory: true))
+        return dir.isEmpty ? name : dir + "/" + name
+    }
+
+    /// Puts right what a crash between moving a photo's files and saving the move (`relocate`) left
+    /// half done: each file goes where the database says it is when it's missing there and is at the
+    /// other place. Out of `.trash/<id>/` when the trashing wasn't saved; back into it when the
+    /// restoring wasn't (only the same file: another may have taken its place meanwhile). Run at startup.
+    @discardableResult
+    public static func reconcile(db: AppDatabase, uploadsRoot: URL) throws -> Int {
+        let root = try rootURL(uploadsRoot)
+        let fm = FileManager.default
+        let trashDirs = Set((try? fm.contentsOfDirectory(atPath: root.appendingPathComponent(dirName).path)) ?? [])
+        let (files, motions, inTrash) = try db.writer.read { d in
+            let inTrash = Set(try String.fetchAll(d, sql: "SELECT assetId FROM trash WHERE virtual = 0"))
+            let ids = Array(trashDirs.union(inTrash))
+            return (try FileRow.filter(ids.contains(Column("assetId")) && Column("root") == Roots.uploads).fetchAll(d),
+                    try MotionRow.filter(ids.contains(Column("assetId")) && Column("root") == Roots.uploads).fetchAll(d),
+                    inTrash)
         }
-        return rel
+        var moved = 0
+        func settle(_ id: String, _ rel: String, size: Int64? = nil, mtime: Double? = nil) {
+            let trashed = inTrash.contains(id)
+            let other = trashed ? originalRel(id, rel) : trashedRel(id, rel)
+            guard other != rel, let at = try? inside(root, rel), let from = try? inside(root, other),
+                  !fm.fileExists(atPath: at.path), fm.fileExists(atPath: from.path) else { return }
+            if trashed, let size, let mtime, !LocalOriginalStore.matches(from, size: size, mtime: mtime) { return }
+            do {
+                try fm.createDirectory(at: at.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: from, to: at)
+                removeEmptyDirs(from: from.deletingLastPathComponent(), upTo: root)
+                moved += 1
+            } catch {
+                FileHandle.standardError.write(Data("Trash: could not move \(other) back to \(rel): \(error)\n".utf8))
+            }
+        }
+        for f in files {
+            settle(f.assetId, f.relPath, size: f.size, mtime: f.mtime)
+            if let s = f.sidecarRelPath { settle(f.assetId, s) }
+        }
+        for m in motions { settle(m.assetId, m.relPath, size: m.size, mtime: m.mtime) }
+        return moved
     }
 
     /// Moves the photos' files (photo, sidecar, Live Photo clip) to `target(id, relPath)` and updates
@@ -212,14 +245,7 @@ public enum UploadTrash {
 
         // 2. Catalog: the photos, their album memberships, edits, faces, clips; then emptied folders.
         try db.writer.write { d in
-            let list = ids.map { "'\($0.replacingOccurrences(of: "'", with: "''"))'" }.joined(separator: ",")
-            for id in ids { try ChangeLog.record(d, entity: "asset", id: id, op: "delete") }
-            try ChangeLog.recordAlbums(d, containing: ids)
-            for table in ["album_asset", "edit", "face", "motion", "file", "trash"] {
-                try d.execute(sql: "DELETE FROM \(table) WHERE assetId IN (\(list))")
-            }
-            try d.execute(sql: "DELETE FROM search_index WHERE assetId IN (\(list))")
-            try d.execute(sql: "DELETE FROM asset WHERE id IN (\(list))")
+            try AssetPurge.purge(ids, d)
 
             var candidates = Set(files.map(\.folderId))
             while !candidates.isEmpty {

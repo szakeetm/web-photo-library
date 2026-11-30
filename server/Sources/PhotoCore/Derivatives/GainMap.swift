@@ -82,4 +82,16 @@ struct HDRMetadata {
         let keep = maker.filter { "\($0.key)" == "33" || "\($0.key)" == "48" }
         return keep.isEmpty ? [:] : [kCGImagePropertyMakerAppleDictionary: keep]
     }
+
+    /// `imageProperties` added to `props`: a dictionary already there (Apple's maker note holding a Live
+    /// Photo's content identifier) gets the headroom tags merged in rather than replaced by them.
+    func add(to props: inout [CFString: Any]) {
+        for (k, v) in imageProperties {
+            if let old = props[k] as? [AnyHashable: Any], let new = v as? [AnyHashable: Any] {
+                props[k] = old.merging(new) { _, n in n }
+            } else {
+                props[k] = v
+            }
+        }
+    }
 }

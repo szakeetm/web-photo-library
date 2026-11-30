@@ -10,6 +10,7 @@
 	import { Selection } from '#lib/selection.svelte.ts';
 	import PhotoBrowser from '#lib/components/PhotoBrowser.svelte';
 	import TitleBar from '#lib/components/TitleBar.svelte';
+	import SelectButton from '#lib/components/SelectButton.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 
 	const selection = new Selection();
@@ -74,9 +75,7 @@
 		{#if app.trash.length}
 			<button class="btn danger" onclick={empty} disabled={busy || !net.online || !uploadCount}
 				title={uploadCount ? '' : 'Only uploads can be deleted; hidden photos can only be restored'}>Delete Uploads Permanently</button>
-			<button class="btn" onclick={() => (selection.active ? selection.clear() : selection.start())}>
-				{selection.active ? 'Cancel' : 'Select'}
-			</button>
+			<SelectButton {selection} />
 		{/if}
 	{/snippet}
 </TitleBar>

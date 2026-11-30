@@ -85,8 +85,10 @@
 			<div style="margin-top: 8px">
 				<button class="btn danger" onclick={async () => {
 					if (!confirm('Start over in the default location? The photos on the missing drive are not deleted.')) return;
-					await api.resetDataLocation();
-					setTimeout(() => location.reload(), 2500);
+					await page.attempt(async () => {
+						await api.resetDataLocation();
+						setTimeout(() => location.reload(), 2500);
+					});
 				}}>Use default location</button>
 			</div>
 		</div>

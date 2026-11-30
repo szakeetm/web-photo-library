@@ -2,6 +2,7 @@
 	// Settings → Backup: the database and uploads to an rclone destination; restoring one.
 	import { onMount } from 'svelte';
 	import { api, type BackupStatus } from '#lib/api.ts';
+	import { repeat } from '#lib/repeat.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { isoDateTime } from '#lib/dates.ts';
@@ -35,8 +36,7 @@
 	const backupRunning = $derived(!!backup?.activity);
 	$effect(() => {
 		if (!backupRunning) return;
-		const t = setInterval(loadBackup, 1500);
-		return () => clearInterval(t);
+		return repeat(loadBackup, 1500);
 	});
 	const intervals: [number, string][] = [
 		[6, 'Every 6 hours'],

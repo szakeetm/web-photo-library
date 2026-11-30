@@ -19,12 +19,33 @@ extension LibraryScanner {
     /// Classifies each video: a Live Photo motion clip (same folder + basename as a still, or the same Apple
     /// content id) is attached to that still as a `motion` row; any other video is indexed as a video asset.
     func indexVideos(_ videos: [Candidate], existing: [String: FileRow], probeVersions: [String: Int],
-                     folderIds: [String: Int64], dirEntries: inout [String: Set<String>], report: inout ScanReport,
+                     folderIds: [String: Int64], dirEntries: inout LibraryScanner.SidecarDirs, report: inout ScanReport,
                      tick: (Int) throws -> Void) throws {
         guard !videos.isEmpty else { return }
         let stills = try stillsByStem()
         var motionAt: [String: MotionRow] = [:]
         for m in try db.writer.read({ try MotionRow.filter(Column("root") == rootName).fetchAll($0) }) { motionAt[m.relPath] = m }
+        // What the catalog knows of these videos, read once rather than per video (this loop adds no
+        // photos and hides none, so it stays true throughout): whether an unchanged clip's still is a
+        // present photo, a known video's content id and duration, and the photo with that content id.
+        let clipStills = videos.compactMap { v in motionAt[v.relPath].flatMap { $0.size == v.size && $0.mtime == v.mtime ? $0.assetId : nil } }
+        let knownVideos = try Self.json(videos.compactMap { existing[$0.relPath]?.assetId })
+        let (presentStills, catalogVideos, photoByContentId) = try db.writer.read { d in
+            let present = Set(try String.fetchAll(d, sql: """
+                SELECT id FROM asset WHERE kind = 'photo' AND missingSince IS NULL AND id IN (SELECT value FROM json_each(?))
+                """, arguments: [try Self.json(clipStills)]))
+            var known: [String: (contentId: String?, duration: Double?)] = [:]
+            for r in try Row.fetchAll(d, sql: "SELECT id, contentId, duration FROM asset WHERE id IN (SELECT value FROM json_each(?))",
+                                      arguments: [knownVideos]) {
+                known[r["id"]] = (r["contentId"], r["duration"])
+            }
+            let photos = Dictionary(try Row.fetchAll(d, sql: """
+                SELECT contentId, MIN(id) AS id FROM asset WHERE kind = 'photo' AND missingSince IS NULL
+                  AND contentId IN (SELECT contentId FROM asset WHERE id IN (SELECT value FROM json_each(?)))
+                GROUP BY contentId
+                """, arguments: [knownVideos]).map { ($0["contentId"] as String, $0["id"] as String) }, uniquingKeysWith: { a, _ in a })
+            return (present, known, photos)
+        }
 
         for (i, v) in videos.enumerated() {
             try tick(i)
@@ -34,7 +55,7 @@ extension LibraryScanner {
             let oldCurrent = old.map { (probeVersions[$0.assetId] ?? 0) >= Asset.currentProbeVersion } ?? false
                 && !(oldUnchanged && sidecarChanged(old!, v, dirEntries: &dirEntries))
 
-            if let m = motionAt[v.relPath], m.size == v.size, m.mtime == v.mtime, try isPresentPhoto(m.assetId) {
+            if let m = motionAt[v.relPath], m.size == v.size, m.mtime == v.mtime, presentStills.contains(m.assetId) {
                 continue   // unchanged motion clip: no probing
             }
 
@@ -46,8 +67,8 @@ extension LibraryScanner {
             let stem = stills[stemKey(v.relPath)]
             // A same-named clip of the still that already has another (identical-size) clip is a Takeout
             // duplicate: drop it without probing.
-            if let stem, let taken = try db.writer.read({ try MotionRow.fetchOne($0, key: stem.id) }),
-               taken.root != rootName || taken.relPath != v.relPath, taken.size == v.size, old == nil {
+            if old == nil, let stem, let taken = try db.writer.read({ try MotionRow.fetchOne($0, key: stem.id) }),
+               taken.root != rootName || taken.relPath != v.relPath, taken.size == v.size {
                 continue
             }
 
@@ -55,18 +76,16 @@ extension LibraryScanner {
             // (which attachMotion and indexCandidate reuse).
             var probe: VideoProbeResult?
             let contentId: String?, duration: Double?
-            if let old, oldUnchanged, oldCurrent {
-                let row = try db.writer.read {
-                    try Row.fetchOne($0, sql: "SELECT contentId, duration FROM asset WHERE id = ?", arguments: [old.assetId])
-                }
-                contentId = row?["contentId"]
-                duration = row?["duration"]
+            let fromCatalog = old != nil && oldUnchanged && oldCurrent
+            if let old, fromCatalog {
+                contentId = catalogVideos[old.assetId]?.contentId ?? nil
+                duration = catalogVideos[old.assetId]?.duration ?? nil
             } else {
                 probe = VideoProbe.probe(url: v.url)
                 contentId = probe?.contentId
                 duration = probe?.duration
             }
-            var stillId = try contentId.flatMap(photo(withContentId:))
+            var stillId = try contentId.flatMap { fromCatalog ? photoByContentId[$0] : try photo(withContentId: $0) }
             if stillId == nil, let stem, Self.isStemMotion(duration: duration, videoContentId: contentId, stillContentId: stem.contentId) {
                 stillId = stem.id
             }
@@ -238,12 +257,6 @@ extension LibraryScanner {
 
     private func stemKey(_ rel: String) -> String {
         parentRel(rel) + "/" + ((rel as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
-    }
-
-    private func isPresentPhoto(_ id: String) throws -> Bool {
-        try db.writer.read {
-            try Bool.fetchOne($0, sql: "SELECT 1 FROM asset WHERE id = ? AND kind = 'photo' AND missingSince IS NULL", arguments: [id]) ?? false
-        }
     }
 
     /// The present photo whose file is `relPath` in `root`.

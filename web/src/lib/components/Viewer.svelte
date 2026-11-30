@@ -8,13 +8,14 @@
 	import { onMount, untrack } from 'svelte';
 	import { gestureDebug } from '#lib/gestureDebug.svelte.ts';
 	import GestureDebug from './GestureDebug.svelte';
-	import { api, originalUrl, previewUrl, thumbUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
+	import { api, originalUrl, previewUrl, refreshDetail, thumbUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
 	import { isoLabel } from '#lib/dates.ts';
 	import { app, setFavorite, setArchived, setStill, rotatePhotos, pendingTurns, deletePhotos, restoreFromTrash, deleteForever, mayChange, pendingOps, queued, reportError } from '#lib/state.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
 	import { liveNotice } from '#lib/liveNotice.svelte.ts';
 	import { page } from '$app/state';
 	import { deleteFlow, deleteKey } from '#lib/deleteFlow.svelte.ts';
+	import { forField, questionOpen } from '#lib/keys.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import Icon from './Icon.svelte';
 	import ExportSheet from './ExportSheet.svelte';
@@ -131,6 +132,7 @@
 		void ev; // a saved edit: the original (unedited) must not stay swapped in
 		detail = null;
 		fullRes = false;
+		trimming = false; // a draft range belongs to the video it was made on
 		untrack(() => {
 			// prefetch neighbours
 			for (const n of [ids[index - 1], ids[index + 1]]) {
@@ -143,13 +145,8 @@
 	const assetSig = $derived(asset ? JSON.stringify(asset) : '');
 	// The details, again whenever the photo itself changed (an adjusted date, its place named…).
 	$effect(() => {
-		const current = id;
 		void assetSig;
-		api.asset(current)
-			.then((d) => {
-				if (current === id) detail = d;
-			})
-			.catch(() => {});
+		refreshDetail(id, () => id, (d) => (detail = d)).catch(() => {});
 	});
 
 	const ev = $derived(asset?.ev ?? 0);
@@ -378,10 +375,15 @@
 		const onKey = (e: KeyboardEvent) => {
 			// A sheet or editor on top has the keyboard (the date sheet's time-zone list, the trim bar…).
 			if (editing || exporting || adjustingDate || trimming) return;
-			if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
-			if (e.target instanceof HTMLElement && e.target.isContentEditable) return;
-			// The video scrubber has keyboard focus: its arrow keys seek.
-			if (e.target instanceof HTMLInputElement && e.key !== 'Escape') return;
+			// "Delete this photo?" is open: paging behind it would delete the photo paged to
+			if (deleteFlow.pending) return;
+			const arrow = e.key === 'ArrowRight' || e.key === 'ArrowLeft';
+			// a held key pages on, but doesn't delete, archive or rotate photo after photo
+			if (e.repeat && !arrow) return;
+			// ⌘F, ⌘I… are the browser's; ⌘⌫ / Ctrl+Delete is ours
+			if ((e.metaKey || e.ctrlKey || e.altKey) && !arrow && !deleteKey(e)) return;
+			// The video scrubber has keyboard focus: its arrow keys seek (Escape still closes).
+			if (forField(e, { escape: true })) return;
 			if (e.key === 'ArrowRight') go(1);
 			else if (e.key === 'ArrowLeft') go(-1);
 			else if (e.key === 'Escape' && infoOpen) infoOpen = false;
@@ -396,7 +398,7 @@
 			else if (e.key === 'f' && !trash) toggleFavorite();
 			else if (e.key === 'a' && !trash && !e.metaKey && !e.ctrlKey && !e.altKey) toggleArchive();
 			else if (e.key.toLowerCase() === 's' && !trash && !e.metaKey && !e.ctrlKey && !e.altKey && net.online) toggleStill();
-			else if (deleteKey(e) && !trash && !document.querySelector('[role=alertdialog]')) {
+			else if (deleteKey(e) && !trash && !questionOpen()) {
 				e.preventDefault();
 				removeUpload(deleteKey(e) === 'now');
 			} else if ((e.key === 'e' || e.key === 'Enter') && !trash && !(e.target as HTMLElement).closest?.('button')) openEditor();

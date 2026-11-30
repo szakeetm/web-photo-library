@@ -52,7 +52,11 @@ public final class Services: @unchecked Sendable {
         box.get = getStore
         jobs.onPurge = { [videos] ids in ids.forEach(videos.remove(id:)) }
         jobs.onClearCaches = { [videos] in try videos.clear() }
-        if let up = try? settings.get(.uploadsPath) { UploadSession.cleanIncoming(uploadsRoot: URL(fileURLWithPath: up)) }
+        if let up = try? settings.get(.uploadsPath) {
+            UploadSession.cleanIncoming(uploadsRoot: URL(fileURLWithPath: up))
+            // files a crash left half moved to or from the Trash
+            if !dataLocationMissing { _ = try? UploadTrash.reconcile(db: db, uploadsRoot: URL(fileURLWithPath: up)) }
+        }
         _ = try? catalog.compactChangeLog()
         jobs.resumeInterrupted()
         if !inMemory && !dataLocationMissing {
@@ -65,6 +69,18 @@ public final class Services: @unchecked Sendable {
             jobs.startRefreshScheduler()
             videos.startCleanupScheduler(settings: settings)
         }
+    }
+
+    /// Restarts half a second from now, so the response that asked for it is sent first.
+    public func restartSoon() {
+        let restart = self.restart
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { restart() }
+    }
+
+    /// Thumbnails, previews and converted videos of photos that left the catalog.
+    public func removeDerivatives(of ids: [String]) {
+        let store = derivatives()
+        for id in ids { store.remove(id: id); videos.remove(id: id) }
     }
 
     public func derivatives() -> DerivativeStore {

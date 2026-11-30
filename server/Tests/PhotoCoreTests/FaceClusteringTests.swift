@@ -41,7 +41,7 @@ import Testing
         var viaBlas = Set<[Int]>()
         FaceClustering.forEachPair(vs, vs, dim: 16, threshold: 0.3, upperOnly: true, block: 7) { viaBlas.insert([$0, $1]) }
         var plain = Set<[Int]>()
-        for i in 0..<vs.count { for j in (i + 1)..<vs.count where FaceService.dot(vs[i], vs[j]) >= 0.3 { plain.insert([i, j]) } }
+        for i in 0..<vs.count { for j in (i + 1)..<vs.count where FaceClustering.dot(vs[i], vs[j]) >= 0.3 { plain.insert([i, j]) } }
         #expect(viaBlas == plain)
     }
 }

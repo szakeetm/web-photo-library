@@ -99,11 +99,10 @@ public enum DataMover {
         let newModel = FaceAnalyzer.modelURL(dataDir: newDir)
         let moveModel = fm.fileExists(atPath: oldModel.path) && !fm.fileExists(atPath: newModel.path)
         do {
-            try db.writer.writeWithoutTransaction { try $0.execute(sql: "VACUUM INTO ?", arguments: [new.databaseURL.path]) }
-            created.append(new.databaseURL)
+            // Added before each step: a copy that fails half-way leaves something to remove.
             if fm.fileExists(atPath: old.cacheDir.path) {
-                try fm.copyItem(at: old.cacheDir, to: new.cacheDir)
                 created.append(new.cacheDir)
+                try fm.copyItem(at: old.cacheDir, to: new.cacheDir)
             }
             // Only the package: the compiled model next to it is rebuilt on first use.
             if moveModel {
@@ -111,6 +110,10 @@ public enum DataMover {
                 created.append(newModel)
                 try fm.copyItem(at: oldModel, to: newModel)
             }
+            // The database last: copying the cache takes minutes, and anything written meanwhile
+            // (a favourite, an album) must be in the copy.
+            created.append(new.databaseURL)
+            try db.writer.writeWithoutTransaction { try $0.execute(sql: "VACUUM INTO ?", arguments: [new.databaseURL.path]) }
             try Bootstrap.save(BootstrapConfig(dataDir: newDir.path), in: bootstrapDir)
         } catch {
             for url in created { try? fm.removeItem(at: url) }

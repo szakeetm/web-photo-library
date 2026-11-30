@@ -4,6 +4,7 @@
 import { api, type Job, type JobKind, type Settings } from '#lib/api.ts';
 import { app } from '#lib/state.svelte.ts';
 import { net } from '#lib/net.svelte.ts';
+import { repeat } from '#lib/repeat.ts';
 
 const jobNames: Record<string, string> = {
 	'detect-changes': 'Refresh all sources',
@@ -69,6 +70,8 @@ export class SettingsPage {
 		if (!net.online) return;
 		try {
 			const j = await api.jobs();
+			// the page opened while the server was unreachable: its settings come once it answers
+			if (!this.settings) await this.loadSettings().catch(() => {});
 			this.current = j.current ?? j.recent.find((r) => r.state === 'queued') ?? null;
 			this.recent = j.recent;
 			const running = !!this.current;
@@ -107,17 +110,7 @@ export class SettingsPage {
 
 	/** Polls the jobs once a second, one request at a time (on a slow link the next waits for the last). */
 	startPolling(): () => void {
-		let stopped = false;
-		let t: ReturnType<typeof setTimeout> | undefined;
-		const loop = async () => {
-			await this.poll();
-			if (!stopped) t = setTimeout(loop, 1000);
-		};
-		loop();
-		return () => {
-			stopped = true;
-			clearTimeout(t);
-		};
+		return repeat(() => this.poll(), 1000, { now: true });
 	}
 
 	async start(kind: JobKind) {
@@ -266,7 +259,8 @@ export async function waitForServer(seconds: number): Promise<boolean> {
 	for (let i = 0; i < seconds; i++) {
 		await new Promise<void>((r) => setTimeout(r, 1000));
 		try {
-			await api.health();
+			// a restarting server can accept the connection and never answer
+			await api.health(AbortSignal.timeout(3000));
 			return true;
 		} catch {
 			/* still restarting */

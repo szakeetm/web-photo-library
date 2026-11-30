@@ -4,6 +4,7 @@
 import { deletePhotos, restoreFromTrash, reportError } from './state.svelte.ts';
 import { onChangeGiven } from './changeQueue.svelte.ts';
 import { hint } from './hint.svelte.ts';
+import { forField } from './keys.ts';
 
 const SKIP_KEY = 'skipDeleteConfirm';
 
@@ -109,7 +110,7 @@ export const deleteFlow = new DeleteFlow();
 export function deleteKey(e: KeyboardEvent): 'ask' | 'now' | null {
 	if (e.key !== 'Backspace' && e.key !== 'Delete') return null;
 	if (e.altKey || e.shiftKey) return null;
-	if ((e.target as HTMLElement | null)?.closest?.('input, select, textarea, [contenteditable]')) return null;
+	if (forField(e)) return null;
 	return e.metaKey || e.ctrlKey ? 'now' : 'ask';
 }
 

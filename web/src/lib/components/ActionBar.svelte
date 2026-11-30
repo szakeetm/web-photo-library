@@ -3,6 +3,7 @@
 	import { app, setFavorite, setArchived, setStill, rotatePhotos, addToAlbum, createAlbum, removeFromAlbum, restoreFromTrash, deleteForever, mayChange, reportError } from '#lib/state.svelte.ts';
 	import { deleteFlow, deleteKey, deleteQuestion } from '#lib/deleteFlow.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
+	import { dialogOpen, forField } from '#lib/keys.ts';
 	import { nextFavoriteValue, nextArchiveValue, SELECT_ALL_MAX, selectAllRefused, type Selection } from '#lib/selection.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
 	import AlbumPicker from './AlbumPicker.svelte';
@@ -102,7 +103,7 @@
 			const del = deleteKey(e);
 			if (del) {
 				if (trash || page.state.viewer || picking || dating || downloading || !selection.count) return;
-				if (document.querySelector('[role=dialog], [role=alertdialog]')) return;
+				if (dialogOpen()) return;
 				e.preventDefault();
 				if (busy) return hint.show('Still saving the previous change… try again in a moment.');
 				remove(del === 'now');
@@ -110,7 +111,7 @@
 			}
 			const k = e.key.toLowerCase();
 			if ((k !== 'l' && k !== 'r') || e.metaKey || e.ctrlKey || e.altKey || trash) return;
-			if ((e.target as HTMLElement).closest?.('input, select, textarea') || document.querySelector('[role=dialog]')) return;
+			if (forField(e) || dialogOpen()) return;
 			if (page.state.viewer || picking || dating || downloading || !hasPhotos) return;
 			e.preventDefault();
 			if (busy) return hint.show('Still saving the previous change… try again in a moment.');

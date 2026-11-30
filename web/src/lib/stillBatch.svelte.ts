@@ -64,6 +64,11 @@ class StillBatch {
 		this.undo = null;
 		const back = await this.apply(u.ids, !u.still);
 		if (back.length) hint.show('Undone');
+		// what couldn't be undone (the server is unreachable) can still be
+		if (back.length < u.ids.length) {
+			const done = new Set(back);
+			this.undo = { ...u, ids: u.ids.filter((i) => !done.has(i)) };
+		}
 	}
 
 	dismiss() {
