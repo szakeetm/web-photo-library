@@ -388,6 +388,10 @@ public final class VideoConversions: @unchecked Sendable {
 
     private struct ConversionError: Error { let message: String; init(_ m: String) { message = m } }
 
+    /// How long to wait before trying again when the hardware encoder refused a session (busy with
+    /// other work: the thumbnail job's HEIC images use it too). About 40 s in all.
+    var busyRetryDelays: [TimeInterval] = [2, 5, 10, 20]
+
     private func convert(_ r: Running) {
         let out = output(r.job)
         guard let ffmpeg, !exists(out) else { return }
@@ -406,7 +410,55 @@ public final class VideoConversions: @unchecked Sendable {
             try? FileManager.default.removeItem(at: tmp)
             try? FileManager.default.removeItem(at: log)
         }
+        var delays = busyRetryDelays[...]
+        while true {
+            switch runFFmpeg(r, ffmpeg: ffmpeg, src: src, tmp: tmp, log: log) {
+            case .cancelled:
+                return
+            case .done:
+                cond.lock()
+                if r.cancelled != nil { cond.unlock(); return }
+                var failure: String?
+                do {
+                    try? FileManager.default.removeItem(at: out)
+                    try FileManager.default.moveItem(at: tmp, to: out)
+                } catch {
+                    failure = "Could not save the preview: \(error.localizedDescription)"
+                }
+                cond.unlock()
+                if let failure { fail(r, failure) } else { succeeded(r) }
+                return
+            case .encoderBusy where !delays.isEmpty:
+                // not the video's fault: wait for the encoder, unless the job is cancelled meanwhile
+                let until = Date().addingTimeInterval(delays.removeFirst())
+                while Date() < until {
+                    if isCancelled(r) { return }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+            case .encoderBusy(let message), .failed(let message):
+                fail(r, message)
+                return
+            }
+        }
+    }
 
+    private enum Outcome { case done, cancelled, failed(String), encoderBusy(String) }
+
+    /// ffmpeg's log says VideoToolbox turned the encoder down for now: error -12903 when the hardware
+    /// encoder has no session to spare, reported when creating the session or already when asking it
+    /// for its properties.
+    static func encoderBusy(_ log: String) -> Bool {
+        log.contains("Cannot create compression session") || log.contains("-12903")
+    }
+
+    private func isCancelled(_ r: Running) -> Bool {
+        cond.lock(); defer { cond.unlock() }
+        return r.cancelled != nil
+    }
+
+    /// One ffmpeg run into `tmp`.
+    private func runFFmpeg(_ r: Running, ffmpeg: URL, src: Source, tmp: URL, log: URL) -> Outcome {
+        try? FileManager.default.removeItem(at: tmp)
         let p = Process()
         p.executableURL = ffmpeg
         p.arguments = Self.arguments(source: src.url, output: tmp, width: src.width, height: src.height, hdr: src.hdr, h264: r.job.h264)
@@ -434,9 +486,9 @@ public final class VideoConversions: @unchecked Sendable {
         onLaunch?()
         cond.lock()
         r.name = src.url.lastPathComponent
-        if r.cancelled != nil { cond.unlock(); return }
+        if r.cancelled != nil { cond.unlock(); return .cancelled }
         do {
-            try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: tmp.deletingLastPathComponent(), withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: log.path, contents: nil)
             let err = try FileHandle(forWritingTo: log)
             p.standardError = err
@@ -444,8 +496,7 @@ public final class VideoConversions: @unchecked Sendable {
             try p.run()
         } catch {
             cond.unlock()
-            fail(r, "Could not start ffmpeg: \(error.localizedDescription)")
-            return
+            return .failed("Could not start ffmpeg: \(error.localizedDescription)")
         }
         r.process = p
         cond.unlock()
@@ -464,24 +515,15 @@ public final class VideoConversions: @unchecked Sendable {
 
         cond.lock()
         r.process = nil
-        if r.cancelled != nil { cond.unlock(); return }
-        var failure: String?
-        if stalled {
-            failure = "Conversion stalled"
-        } else if p.terminationStatus != 0 || !exists(tmp) {
-            let detail = (try? String(contentsOf: log, encoding: .utf8))?
-                .split(whereSeparator: \.isNewline).last.map(String.init) ?? "ffmpeg exited with status \(p.terminationStatus)"
-            failure = "Conversion failed: \(detail)"
-        } else {
-            do {
-                try? FileManager.default.removeItem(at: out)
-                try FileManager.default.moveItem(at: tmp, to: out)
-            } catch {
-                failure = "Could not save the preview: \(error.localizedDescription)"
-            }
-        }
+        let cancelled = r.cancelled != nil
         cond.unlock()
-        if let failure { fail(r, failure) } else { succeeded(r) }
+        if cancelled { return .cancelled }
+        if stalled { return .failed("Conversion stalled") }
+        guard p.terminationStatus != 0 || !exists(tmp) else { return .done }
+        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        let detail = text.split(whereSeparator: \.isNewline).last.map(String.init) ?? "ffmpeg exited with status \(p.terminationStatus)"
+        if Self.encoderBusy(text) { return .encoderBusy("Conversion failed: the hardware video encoder was busy") }
+        return .failed("Conversion failed: \(detail)")
     }
 
     private func fail(_ r: Running, _ message: String) {

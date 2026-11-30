@@ -468,6 +468,42 @@ import GRDB
         #expect(e.conv.allState().converted == 0)
     }
 
+    /// The hardware encoder busy with other work (VideoToolbox refuses a session): the conversion
+    /// waits and tries again instead of marking the video failed.
+    @Test func busyEncoderMessages() {
+        #expect(VideoConversions.encoderBusy("[hevc_videotoolbox @ 0x1] Cannot create compression session: -12903"))
+        #expect(VideoConversions.encoderBusy("[hevc_videotoolbox @ 0x1] Error retrieving the supported property dictionary err=-12903"))
+        #expect(!VideoConversions.encoderBusy("[matroska,webm @ 0x1] Invalid data found when processing input"))
+    }
+
+    @Test func aBusyHardwareEncoderIsWaitedFor() async throws {
+        let root = Fixtures.tempDir()
+        try vp9(root.appendingPathComponent("a.webm"))
+        // an ffmpeg whose first run finds the encoder busy, as VideoToolbox reports it
+        let dir = Fixtures.tempDir()
+        let fake = dir.appendingPathComponent("ffmpeg")
+        try """
+            #!/bin/sh
+            if [ ! -f "\(dir.path)/tried" ]; then
+              touch "\(dir.path)/tried"
+              echo "[hevc_videotoolbox @ 0x1] Cannot create compression session: -12903" >&2
+              exit 187
+            fi
+            exec "\(FFmpeg.locate()!.path)" "$@"
+            """.write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        let e = try env(root, ffmpeg: fake)
+        e.conv.busyRetryDelays = [0.2]
+        try await scan(e)
+        let id = try #require(try assets(e.db).first?.id)
+        let launches = Box()
+        e.conv.onLaunch = { _ = launches.inc() }
+        e.conv.request(id: id)
+        try await waitFor { e.conv.status(id: id) == .ready }
+        #expect(launches.value == 2)
+        #expect(try read(e.db) { try String.fetchOne($0, sql: "SELECT videoError FROM asset WHERE id = ?", arguments: [id]) } == nil)
+    }
+
     /// Files not played (nor made) within the window are deleted; playing one keeps it; the setting shows in the state.
     @Test func cleanUpUnplayed() throws {
         let e = try env(Fixtures.tempDir(), ffmpeg: nil)
