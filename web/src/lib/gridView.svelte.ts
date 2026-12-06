@@ -11,7 +11,7 @@ export type BaseFilter = 'all' | 'favorites' | 'photos' | 'videos' | 'live' | 'e
 /** Live Photos by category (`live:p` people & animals, `live:s` scenes, `live:o` objects, `live:still`
  *  kept as still, `live:new` not sorted yet): the desktop sidebar's Live Photos subcategories. */
 export type ViewFilter = BaseFilter | `vcodec:${string}` | `vsize:${string}` | `live:${string}`;
-export type ViewSort = 'newest' | 'oldest' | 'added';
+export type ViewSort = 'newest' | 'oldest' | 'added' | 'longest' | 'largest';
 
 export const MF_SCREENSHOT = 1;
 export const MF_SELFIE = 2;
@@ -29,11 +29,22 @@ export const FILTERS: { key: BaseFilter; label: string }[] = [
 	{ key: 'portraits', label: 'Portraits' }
 ];
 
-export const SORTS: { key: ViewSort; label: string }[] = [
+/** `video`: offered only for videos (the Videos collection, or a Videos filter). */
+export const SORTS: { key: ViewSort; label: string; video?: boolean }[] = [
 	{ key: 'newest', label: 'Newest First' },
 	{ key: 'oldest', label: 'Oldest First' },
-	{ key: 'added', label: 'Recently Added' }
+	{ key: 'added', label: 'Recently Added' },
+	{ key: 'longest', label: 'Longest First', video: true },
+	{ key: 'largest', label: 'Largest First', video: true }
 ];
+
+export const isVideoSort = (s: ViewSort | null) => s === 'longest' || s === 'largest';
+
+/** Videos, a codec or a size class. */
+export const isVideoFilter = (f: ViewFilter) => f === 'videos' || f.startsWith('vcodec:') || f.startsWith('vsize:');
+
+/** How long a video plays: its trimmed length when trimmed. */
+export const playLength = (a: CatalogAsset) => (a.tr ? a.tr[1] - a.tr[0] : (a.dur ?? 0));
 
 /** Video size classes by the long side, so portrait and landscape fall in the same class. */
 export const VIDEO_SIZES: { key: string; label: string; min: number }[] = [
@@ -141,6 +152,12 @@ export function applyView(
 		.flatMap((s) => s.items)
 		.filter(keep)
 		.map((id) => byId.get(id)!);
+	// by length or size: one grid without headings, the biggest first (ties newest first)
+	if (sort === 'longest' || sort === 'largest') {
+		const by = sort === 'longest' ? playLength : (a: CatalogAsset) => a.sz ?? 0;
+		const sorted = assets.slice().sort((x, y) => by(y) - by(x) || localTime(y) - localTime(x));
+		return [{ key: `by-${sort}`, label: null, items: sorted.map((a) => a.id) }];
+	}
 	// one grid without headings (an album, a folder) stays one, just turned around
 	if (sort !== 'added' && sections.length === 1 && sections[0].label == null) {
 		const sorted = assets.slice().sort((x, y) => localTime(x) - localTime(y));
@@ -185,6 +202,8 @@ export class GridView {
 	sort = $state<ViewSort | null>(null);
 	/** The page's own order, when it has one. */
 	policy = $state<SortPolicy | null>(null);
+	/** The page holds only videos (the Videos collection). */
+	videoPage = $state(false);
 	private key = '';
 
 	/** What the page shows without a choice: its own order, or the order its photos come in. */
@@ -193,8 +212,9 @@ export class GridView {
 	}
 
 	/** Called by the grid's PhotoBrowser; returns the cleanup. */
-	attach(key: string, sortable: boolean, policy: SortPolicy | null = null): () => void {
+	attach(key: string, sortable: boolean, policy: SortPolicy | null = null, videoPage = false): () => void {
 		this.key = key;
+		this.videoPage = videoPage;
 		this.sortable = sortable;
 		this.policy = sortable ? policy : null;
 		let saved: Saved | null = null;
@@ -208,6 +228,7 @@ export class GridView {
 		else if (policy?.remember) this.sort = rememberedSort(policy.remember) ?? saved?.sort ?? policy.initial;
 		else if (policy) this.sort = saved?.sort ?? policy.initial;
 		else this.sort = saved?.sort ?? null;
+		if (isVideoSort(this.sort) && !this.videoSorts) this.sort = null;
 		this.enabled = true;
 		return () => {
 			if (this.key === key) this.enabled = false;
@@ -215,6 +236,8 @@ export class GridView {
 	}
 
 	set(filter: ViewFilter, sort: ViewSort | null) {
+		// by length or size makes no sense once photos are back in
+		if (isVideoSort(sort) && !this.videoPage && !isVideoFilter(filter)) sort = null;
 		this.filter = filter;
 		this.sort = sort;
 		try {
@@ -225,6 +248,11 @@ export class GridView {
 		} catch {
 			/* private mode */
 		}
+	}
+
+	/** Videos only on screen: the length and size orders are offered. */
+	get videoSorts() {
+		return this.videoPage || isVideoFilter(this.filter);
 	}
 
 	get active() {

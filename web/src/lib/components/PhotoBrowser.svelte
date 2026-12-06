@@ -3,7 +3,7 @@
 	import { pushState, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import type { Section } from '#lib/gridLayout.ts';
-	import { applyView, filterLabel as nameOfFilter, gridView, naturalOrder, SORTS, type SortPolicy } from '#lib/gridView.svelte.ts';
+	import { applyView, filterLabel as nameOfFilter, gridView, isVideoFilter, naturalOrder, SORTS, type SortPolicy } from '#lib/gridView.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { Selection, SELECT_ALL_MAX, selectAllRefused } from '#lib/selection.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
@@ -23,7 +23,8 @@
 		selection = new Selection(),
 		trash = false,
 		sortable = true,
-		order = null
+		order = null,
+		videos = false
 	}: {
 		sections: Section[];
 		startAtEnd?: boolean;
@@ -34,12 +35,14 @@
 		sortable?: boolean;
 		/** the page's own order (see SortPolicy); otherwise the choice is kept for the session */
 		order?: SortPolicy | null;
+		/** only videos: they can also be sorted by length and size */
+		videos?: boolean;
 	} = $props();
 
 	// Filter and sort (title bar menu); not in the Trash.
 	$effect(() => {
 		if (trash) return;
-		return gridView.attach(page.url.pathname, sortable, order);
+		return gridView.attach(page.url.pathname, sortable, order, videos);
 	});
 	$effect(() => {
 		gridView.natural = naturalOrder(sections, app.byId);
@@ -63,7 +66,7 @@
 			.join(' · ')
 	);
 	/** Videos filters (Videos, a codec, a size class) also show the total size. */
-	const videoFilter = $derived(gridView.filter === 'videos' || gridView.filter.startsWith('vcodec:') || gridView.filter.startsWith('vsize:'));
+	const videoFilter = $derived(isVideoFilter(gridView.filter));
 	const filteredSize = $derived(!trash && gridView.enabled && videoFilter ? sizeLabel(summarize(ids.map((i) => app.byId.get(i)))) : '');
 	const open = $derived(page.state.viewer && ids.includes(page.state.viewer) ? page.state.viewer : null);
 

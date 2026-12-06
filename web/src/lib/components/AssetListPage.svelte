@@ -18,7 +18,8 @@
 		empty,
 		newestFirst = false,
 		key = '',
-		order = null
+		order = null,
+		videos = false
 	}: {
 		title: string;
 		/** default: how many */
@@ -33,6 +34,8 @@
 		/** which place, kind… the page shows: SvelteKit reuses the page, so a new one starts unselected */
 		key?: string | number;
 		order?: SortPolicy | null;
+		/** only videos (sortable by length and size too) */
+		videos?: boolean;
 	} = $props();
 
 	const selection = new Selection();
@@ -58,7 +61,7 @@
 {#if app.loaded && assets.length === 0}
 	<p class="empty muted">{empty}</p>
 {:else}
-	<PhotoBrowser {sections} {selection} {order} />
+	<PhotoBrowser {sections} {selection} {order} {videos} />
 {/if}
 
 <style>

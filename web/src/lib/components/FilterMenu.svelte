@@ -45,7 +45,7 @@
 		<div class="menu" role="menu">
 			{#if gridView.sortable}
 				<div class="group">Sort</div>
-				{#each SORTS as s (s.key)}
+				{#each SORTS.filter((s) => !s.video || gridView.videoSorts) as s (s.key)}
 					<button role="menuitemradio" aria-checked={sort === s.key} onclick={() => pickSort(s.key)}>
 						<span class="check">{sort === s.key ? '✓' : ''}</span>{s.label}
 					</button>

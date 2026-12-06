@@ -175,3 +175,22 @@ describe('Live Photos categories', () => {
 		expect(filterLabel('live:o')).toBe('Live Photos · Objects');
 	});
 });
+
+describe('video sorts', () => {
+	const v1 = mk('v1', '2024-01-01T10:00:00Z', { dur: 10, sz: 500 });
+	const v2 = mk('v2', '2024-02-01T10:00:00Z', { dur: 60, sz: 100, tr: [0, 5] }); // trimmed to 5 s
+	const v3 = mk('v3', '2024-03-01T10:00:00Z', { dur: 30, sz: 900 });
+	const vById = new Map([v1, v2, v3].map((x) => [x.id, x]));
+	const vSections = [
+		{ key: '2024-03', label: 'March 2024', items: ['v3'] },
+		{ key: '2024-02', label: 'February 2024', items: ['v2'] },
+		{ key: '2024-01', label: 'January 2024', items: ['v1'] }
+	];
+	it('sorts by played length, longest first, in one grid', () => {
+		const v = applyView(vSections, vById, 'videos', 'longest');
+		expect(v).toEqual([{ key: 'by-longest', label: null, items: ['v3', 'v1', 'v2'] }]);
+	});
+	it('sorts by size, largest first', () => {
+		expect(applyView(vSections, vById, 'all', 'largest')[0].items).toEqual(['v3', 'v1', 'v2']);
+	});
+});

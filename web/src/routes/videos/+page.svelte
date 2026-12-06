@@ -12,4 +12,5 @@
 	subtitle={[videos.length.toLocaleString(), size].filter(Boolean).join(' · ')}
 	assets={videos}
 	empty="Videos in your library show up here."
+	videos
 />
