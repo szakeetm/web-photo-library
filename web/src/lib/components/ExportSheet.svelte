@@ -27,6 +27,11 @@
 	/** iPhone/iPad: the share sheet (Save Image, Save to Files); everything else downloads. */
 	const touch = isIOS;
 	const isVideo = $derived(asset.dur != null);
+	/** "trimmed and rotated", "adjusted date"… */
+	const videoEdits = $derived(
+		[asset.tr ? 'trimmed' : '', asset.ro ? 'rotated' : ''].filter(Boolean).join(' and ') ||
+			(asset.md ? 'adjusted date' : 'date from Photos')
+	);
 	// a date that is not the file's: the user's, or Apple Photos' (written into the exported file)
 	const dated = $derived(asset.md === true || asset.pd === true);
 	/** Bytes received / expected while preparing (null when the size isn't known). */
@@ -120,14 +125,14 @@
 <div class="sheet" role="dialog" aria-modal="true" aria-label="Export" {@attach modal(onClose)}>
 	{#if phase === 'choose'}
 		<h3>Export</h3>
-		{#if isVideo && (asset.tr || dated)}
+		{#if isVideo && (asset.tr || asset.ro || dated)}
 			{#if iosStandalone}
 				<button class="opt" onclick={() => prepare(exportUrl(asset.id, 'jpeg'), asset.name, true)}>
-					With edits <span>{asset.tr ? 'trimmed' : asset.md ? 'adjusted date' : 'date from Photos'}, not re-encoded</span>
+					With edits <span>{videoEdits}, not re-encoded</span>
 				</button>
 			{:else}
 				<a class="opt" href={exportUrl(asset.id, 'jpeg')} download={asset.name} onclick={onClose}>
-					With edits <span>{asset.tr ? 'trimmed' : asset.md ? 'adjusted date' : 'date from Photos'}, not re-encoded</span>
+					With edits <span>{videoEdits}, not re-encoded</span>
 				</a>
 			{/if}
 		{/if}
@@ -136,7 +141,7 @@
 				With {asset.md ? 'adjusted date' : 'the date from Photos'} <span>same file, {asset.md ? 'new date' : 'date written in'}</span>
 			</button>
 		{/if}
-		{#if asset.ev > 0}
+		{#if asset.ev > 0 && !isVideo}
 			<button class="opt" onclick={() => prepare(exportUrl(asset.id, 'jpeg'), `${asset.name}-edited.jpg`, true)}>
 				Edited photo <span>JPEG, full resolution</span>
 			</button>

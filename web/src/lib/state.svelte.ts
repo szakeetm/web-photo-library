@@ -361,25 +361,31 @@ function preload(url: string) {
 }
 
 /** Turns photos a quarter turn without opening the editor: the current edit (crop included) turns
- * with the image and is saved as a new edit version. Videos are skipped. A few photos are saved at
+ * with the image and is saved as a new edit version. A video's rotation is kept on the server (applied
+ * when playing and exporting) and its poster turned. A few are saved at
  * once; the first error is thrown after the rest are done. The picture turns on screen at once;
  * `preview`: also load the viewer's rendition before showing the saved one; `beforeSwap` runs just
  * before a photo's new rendition replaces the turned picture. */
+async function turnPhoto(id: string, clockwise: boolean) {
+	if (app.byId.get(id)?.dur != null) return api.rotateVideo(id, clockwise);
+	const h = await api.edits(id);
+	const current = h.versions.find((v) => v.version === h.current)?.recipe ?? emptyRecipe();
+	const turned = normalize(clockwise ? rotateClockwise(current) : rotateCounterClockwise(current));
+	return isIdentity(turned) ? api.revertEdit(id) : api.saveEdit(id, turned);
+}
+
 export async function rotatePhotos(
 	ids: string[],
 	clockwise: boolean,
 	{ preview = false, beforeSwap }: { preview?: boolean; beforeSwap?: (id: string) => void } = {}
 ) {
-	const photos = ids.filter((i) => app.byId.get(i)?.dur == null);
+	const photos = ids.filter((i) => app.byId.has(i));
 	const d = clockwise ? 1 : -1;
 	for (const id of photos) addTurn(id, d);
 	let failed: unknown = null;
 	const one = (id: string) => {
 		const next = queued([id], async () => {
-				const h = await api.edits(id);
-				const current = h.versions.find((v) => v.version === h.current)?.recipe ?? emptyRecipe();
-				const turned = normalize(clockwise ? rotateClockwise(current) : rotateCounterClockwise(current));
-				const { asset } = isIdentity(turned) ? await api.revertEdit(id) : await api.saveEdit(id, turned);
+				const { asset } = await turnPhoto(id, clockwise);
 				// swap in the new rendition only once it is loaded, together with dropping this turn
 				await Promise.all([
 					preload(thumbUrl(asset.id, asset.ev, app.fmt)),

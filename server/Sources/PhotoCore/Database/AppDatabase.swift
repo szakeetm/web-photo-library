@@ -376,6 +376,10 @@ public final class AppDatabase: Sendable {
             // filled in by the next Detect changes, without re-reading anything
             try db.execute(sql: "ALTER TABLE file ADD COLUMN sidecarMtime DOUBLE")
         }
+        m.registerMigration("v28-video-rotation") { db in
+            // Video rotations in quarter turns clockwise (database only; applied when playing and exporting).
+            try db.execute(sql: "CREATE TABLE video_rotation (assetId TEXT PRIMARY KEY, turns INTEGER NOT NULL, createdAt DATETIME NOT NULL)")
+        }
         return m
     }
 }

@@ -842,14 +842,15 @@ struct APIRoutes {
         let store = services.derivatives()
         let url: URL
         if try isVideo(id) {
-            // Videos have no edits; their poster is the thumbnail and preview.
-            guard ev == 0 else { throw HTTPError(.notFound) }
-            if store.exists(id: id, kind: kind, format: format) {
-                url = store.url(id: id, kind: kind, format: format)
+            // Videos have no edits; their poster is the thumbnail and preview, turned when the video is
+            // rotated (the version is its quarter turns: VideoRotationService).
+            guard ev <= 3 else { throw HTTPError(.notFound) }
+            if store.exists(id: id, kind: kind, editVersion: ev, format: format) {
+                url = store.url(id: id, kind: kind, editVersion: ev, format: format)
             } else {
                 guard let source = try await services.catalog.originals.file(id) else { throw HTTPError(.notFound) }
                 let made = try await renderLimiter.run {
-                    try await offCooperativePool { try store.ensurePoster(id: id, source: source, format: format, ffmpeg: services.ffmpeg) }
+                    try await offCooperativePool { try store.ensurePoster(id: id, source: source, format: format, ffmpeg: services.ffmpeg, turns: ev) }
                 }
                 url = kind == .thumb ? made.thumb : made.preview
             }

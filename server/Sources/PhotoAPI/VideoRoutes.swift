@@ -146,6 +146,17 @@ extension APIRoutes {
             guard let a = try services.catalog.catalogAsset(id: id) else { throw HTTPError(.notFound) }
             return try json(TrimmedAsset(asset: a))
         }
+        // Rotations (database only; playing, posters and exports apply them)
+        let rotations = VideoRotationService(db: services.db)
+        struct RotateBody: Decodable { let clockwise: Bool }
+        api.post("assets/:id/rotate") { req, ctx in
+            guard let id = validId(ctx), let body = try? await req.decode(as: RotateBody.self, context: ctx) else { throw HTTPError(.badRequest) }
+            return try await trimCall {
+                try await offCooperativePool { try rotations.rotate(id: id, clockwise: body.clockwise) }
+                guard let a = try services.catalog.catalogAsset(id: id) else { throw HTTPError(.notFound) }
+                return try json(TrimmedAsset(asset: a))
+            }
+        }
         // Save as New: a losslessly trimmed copy in the uploads folder (edited-uploads/), as a new video.
         api.post("assets/:id/trim/copy") { req, ctx in
             guard let id = validId(ctx), let body = try? await req.decode(as: TrimBody.self, context: ctx) else { throw HTTPError(.badRequest) }
@@ -163,8 +174,11 @@ extension APIRoutes {
                 let ext = source.pathExtension
                 let temp = incoming.appendingPathComponent(UUID().uuidString + "." + ext)
                 defer { try? FileManager.default.removeItem(at: temp) }
+                // a rotated video's copy is turned the same way (its rotation flag)
+                let turns = try rotations.turns(id: id)
                 try await VideoCutter.cut(source: source, start: start, end: end, to: temp,
                                           creationDate: record.takenAt.addingTimeInterval(start), tzOffset: record.tzOffset,
+                                          turns: VideoCutter.rotatable.contains(ext.lowercased()) ? turns : 0,
                                           ffmpeg: services.ffmpeg)
                 let name = source.deletingPathExtension().lastPathComponent + " (trimmed)." + ext
                 let asset = try await offCooperativePool {
@@ -182,17 +196,18 @@ extension APIRoutes {
             guard let id = validId(ctx), let record = try services.catalog.record(id: id), record.kind == "video",
                   let duration = record.duration else { throw HTTPError(.notFound) }
             let n = min(30, max(2, req.uri.queryParameters.get("n", as: Int.self) ?? 12))
+            let turns = min(3, max(0, req.uri.queryParameters.get("r", as: Int.self) ?? 0))
             let dir = services.paths.cacheDir.appendingPathComponent("frames", isDirectory: true)
-            let file = dir.appendingPathComponent("\(id)-\(n).jpg")
+            let file = dir.appendingPathComponent(turns == 0 ? "\(id)-\(n).jpg" : "\(id)-\(n)-r\(turns).jpg")
             if !FileManager.default.fileExists(atPath: file.path) {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 guard let source = try await services.catalog.originals.file(id) else { throw HTTPError(.notFound) }
                 let data: Data
-                do { data = try await VideoCutter.filmstrip(source: source, duration: duration, count: n) } catch {
+                do { data = try await VideoCutter.filmstrip(source: source, duration: duration, count: n, turns: turns) } catch {
                     // formats AVFoundation can't read: the converted preview, if there is one
                     let preview = videos.previewURL(id: id)
                     guard FileManager.default.fileExists(atPath: preview.path) else { throw HTTPError(.notFound) }
-                    data = try await VideoCutter.filmstrip(source: preview, duration: duration, count: n)
+                    data = try await VideoCutter.filmstrip(source: preview, duration: duration, count: n, turns: turns)
                 }
                 try data.write(to: file, options: .atomic)
             }

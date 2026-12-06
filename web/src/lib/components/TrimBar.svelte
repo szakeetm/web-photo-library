@@ -74,7 +74,7 @@
 </script>
 
 <div class="trim video-controls" role="group" aria-label="Trim video">
-	<div class="strip" bind:this={strip} style:background-image="url({framesUrl(asset.id)})">
+	<div class="strip" bind:this={strip} style:background-image="url({framesUrl(asset.id, 12, asset.ro ?? 0)})">
 		<div class="dim" style:left="0" style:width={pct(start)}></div>
 		<div class="dim" style:left={pct(end)} style:right="0"></div>
 		<div class="frame" style:left={pct(start)} style:width="calc({pct(end)} - {pct(start)})"></div>

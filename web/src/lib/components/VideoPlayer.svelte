@@ -218,13 +218,29 @@
 	}
 
 	const pct = $derived(progress != null ? ` ${Math.round(progress * 100)}%` : '');
+
+	// A rotated video (asset.ro, quarter turns clockwise): the file plays as it is and the element is
+	// turned; on its side, it is laid out in the box with width and height swapped, then turned.
+	let boxW = $state(0);
+	let boxH = $state(0);
+	const turnStyle = $derived.by(() => {
+		const q = asset.ro ?? 0;
+		if (!q) return '';
+		const side = q % 2 === 1;
+		const w = side ? boxH : boxW;
+		const h = side ? boxW : boxH;
+		return `width: ${w}px; height: ${h}px; left: ${(boxW - w) / 2}px; top: ${(boxH - h) / 2}px; transform: rotate(${q * 90}deg)`;
+	});
 </script>
 
+<div class="box" bind:clientWidth={boxW} bind:clientHeight={boxH}></div>
 {#if src}
 	<!-- svelte-ignore a11y_media_has_caption -->
 	<video
 		bind:this={video}
 		class:shown
+		class:turned={!!asset.ro}
+		style={turnStyle}
 		{src}
 		playsinline
 		preload="metadata"
@@ -304,6 +320,15 @@
 	}
 	video.shown {
 		opacity: 1;
+	}
+	video.turned {
+		inset: auto;
+	}
+	.box {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		visibility: hidden;
 	}
 	.big-play {
 		position: absolute;

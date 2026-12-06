@@ -1,11 +1,11 @@
 import Foundation
 import GRDB
 
-/// Forgets photos completely: their album memberships, edits, adjusted dates, trims, faces, recognised
+/// Forgets photos completely: their album memberships, edits, adjusted dates, trims and rotations, faces, recognised
 /// objects and text, fingerprints, Live Photo clip and Trash entry go with them. Their files aren't
 /// touched (the caller deletes cached images).
 public enum AssetPurge {
-    static let tables = ["album_asset", "edit", "face", "motion", "asset_text", "asset_print", "video_trim",
+    static let tables = ["album_asset", "edit", "face", "motion", "asset_text", "asset_print", "video_trim", "video_rotation",
                          "meta_edit", "trash", "search_index", "live_analysis", "file"]
 
     public static func purge(_ ids: [String], _ d: Database) throws {

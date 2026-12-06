@@ -34,6 +34,9 @@ public struct CatalogAsset: Codable, Sendable, Equatable {
     public var ad: Int? = nil
     /// Video trim [start, end] in seconds (kept in the database, applied when playing and exporting).
     public var tr: [Double]? = nil
+    /// A video's rotation in quarter turns clockwise (1–3; applied when playing and exporting). Its `ev`
+    /// is the same number (the poster's version), and `w`/`h` are as shown.
+    public var ro: Int? = nil
     /// True when archived (left out of the Library view); absent otherwise.
     public var arc: Bool? = nil
     /// True for a Live Photo kept as a still (it then has no `live`); absent otherwise.
@@ -173,6 +176,7 @@ public final class CatalogService: Sendable {
                    (SELECT f2.size FROM file f2 WHERE f2.assetId = a.id ORDER BY f2.root, f2.relPath LIMIT 1)
                      + COALESCE((SELECT m.size FROM motion m WHERE m.assetId = a.id), 0) AS sz,
                    (SELECT vt.start || ',' || vt."end" FROM video_trim vt WHERE vt.assetId = a.id) AS trim,
+                   (SELECT vr.turns FROM video_rotation vr WHERE vr.assetId = a.id) AS turns,
                    (SELECT GROUP_CONCAT(DISTINCT fc.personId) FROM face fc JOIN person p ON p.id = fc.personId
                      WHERE fc.assetId = a.id AND p.hidden = 0) AS people,
                    GROUP_CONCAT(f.folderId) AS folders, MIN(COALESCE(f.name, f.relPath)) AS relPath
@@ -188,8 +192,11 @@ public final class CatalogService: Sendable {
                 let round5 = { (v: Double) in (v * 1e5).rounded() / 1e5 }
                 let people = ((r["people"] as String?) ?? "").split(separator: ",").compactMap { Int64($0) }.sorted()
                 let duration: Double? = (r["kind"] as String) == "video" ? r["duration"] : nil
-                return CatalogAsset(id: r["id"], w: r["width"], h: r["height"], t: Self.iso.string(from: r["takenAt"]),
-                                    tz: r["tzOffset"], fav: r["favorite"], bh: r["blurhash"], ev: r["editVersion"],
+                // a turned video: its poster's version, its size as shown, no placeholder (it shows the unturned frame)
+                let turns: Int? = duration != nil ? (r["turns"] as Int?).flatMap { $0 % 4 == 0 ? nil : $0 % 4 } : nil
+                let (w, h): (Int, Int) = turns.map { $0 % 2 == 1 } == true ? (r["height"], r["width"]) : (r["width"], r["height"])
+                return CatalogAsset(id: r["id"], w: w, h: h, t: Self.iso.string(from: r["takenAt"]),
+                                    tz: r["tzOffset"], fav: r["favorite"], bh: turns == nil ? r["blurhash"] : nil, ev: turns ?? r["editVersion"],
                                     folders: Array(Set(folders)).sorted(), name: (rel as NSString).lastPathComponent,
                                     loc: (lat != nil && lon != nil && !(lat == 0 && lon == 0)) ? [round5(lat!), round5(lon!)] : nil,
                                     pl: r["placeId"], pp: people.isEmpty ? nil : people,
@@ -198,6 +205,7 @@ public final class CatalogService: Sendable {
                                     mf: (r["mediaFlags"] as Int) == 0 ? nil : r["mediaFlags"],
                                     ad: (r["addedAt"] as Date?).map { Int($0.timeIntervalSince1970) },
                                     tr: (r["trim"] as String?).map { $0.split(separator: ",").compactMap { Double($0) }.map { ($0 * 100).rounded() / 100 } },
+                                    ro: turns,
                                     arc: (r["archived"] as Bool) ? true : nil,
                                     st: (r["live"] as Bool) && (r["stillOnly"] as Bool) ? true : nil,
                                     vc: (r["kind"] as String) == "video" ? (r["videoCodec"] as String?)?.lowercased() : nil,

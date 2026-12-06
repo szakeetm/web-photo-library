@@ -93,9 +93,26 @@ public final class DerivativeStore: @unchecked Sendable {
         return (thumb, preview)
     }
 
-    /// Preview and thumbnail of a video, made from a poster frame (SDR, never edited). Blocks on AVFoundation.
+    /// Preview and thumbnail of a video, made from a poster frame (SDR). `turns`: a rotated video's quarter
+    /// turns clockwise, stored as that edit version and made from the unturned preview. Blocks on AVFoundation.
     @discardableResult
-    public func ensurePoster(id: String, source: URL, format: ImageFormat, ffmpeg: URL?) throws -> (thumb: URL, preview: URL) {
+    public func ensurePoster(id: String, source: URL, format: ImageFormat, ffmpeg: URL?, turns: Int = 0) throws -> (thumb: URL, preview: URL) {
+        if turns != 0 {
+            let preview = url(id: id, kind: .preview, editVersion: turns, format: format)
+            let thumb = url(id: id, kind: .thumb, editVersion: turns, format: format)
+            let fm = FileManager.default
+            if fm.fileExists(atPath: preview.path) && fm.fileExists(atPath: thumb.path) { return (thumb, preview) }
+            let base = try ensurePoster(id: id, source: source, format: format, ffmpeg: ffmpeg).preview
+            let keyLock = lockFor(preview.path)
+            keyLock.lock()
+            defer { keyLock.unlock() }
+            guard let image = VideoRotationService.turned(try Self.downscaled(source: base, maxPixel: DerivativeKind.preview.maxPixel), turns: turns) else {
+                throw DerivativeError.encodeFailed(base.path)
+            }
+            try write(image, to: preview, format: format)
+            try write(try Self.downscaled(image: image, maxPixel: DerivativeKind.thumb.maxPixel), to: thumb, format: format)
+            return (thumb, preview)
+        }
         let preview = url(id: id, kind: .preview, format: format)
         let thumb = url(id: id, kind: .thumb, format: format)
         let fm = FileManager.default
@@ -352,7 +369,10 @@ public final class DerivativeStore: @unchecked Sendable {
         try? fm.removeItem(at: gainMapURL(id: id))
         // frames/<id>-<n>.jpg, n from 2 to 30 (the filmstrip route's range): named directly, the folder is flat and large
         let frames = cacheDir.appendingPathComponent("frames", isDirectory: true)
-        for n in 2...30 { try? fm.removeItem(at: frames.appendingPathComponent("\(id)-\(n).jpg")) }
+        for n in 2...30 {
+            try? fm.removeItem(at: frames.appendingPathComponent("\(id)-\(n).jpg"))
+            for q in 1...3 { try? fm.removeItem(at: frames.appendingPathComponent("\(id)-\(n)-r\(q).jpg")) }
+        }
     }
 }
 

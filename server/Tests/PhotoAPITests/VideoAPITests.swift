@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import AVFoundation
+import ImageIO
 import Hummingbird
 import HTTPTypes
 import HummingbirdTesting
@@ -335,9 +336,48 @@ import HummingbirdTesting
                 #expect(res.headers[.contentType] == "image/jpeg")
                 #expect(res.body.readableBytes > 100)
             }
-            try await client.execute(uri: "/api/thumb/\(id)?e=1", method: .get) { res in
+            // a video's versions are its quarter turns (0–3)
+            try await client.execute(uri: "/api/thumb/\(id)?e=4", method: .get) { res in
                 #expect(res.status == .notFound)
             }
+        }
+    }
+
+    /// A rotation is kept in the database: the catalog shows the video turned, its poster is turned,
+    /// and the export carries the rotation flag without re-encoding. Four turns are none.
+    @Test func rotatedVideos() async throws {
+        let e = try await env { try await Self.writeVideo($0.appendingPathComponent("clip.mov"), width: 320, height: 240) }
+        let id = try asset(e, "clip.mov").id
+        try await e.app.test(.router) { client in
+            try await client.execute(uri: "/api/assets/\(id)/rotate", method: .post, body: ByteBuffer(string: #"{"clockwise":true}"#)) { res in
+                #expect(res.status == .ok)
+            }
+            let a = try #require(try e.services.catalog.catalogAsset(id: id))
+            #expect(a.ro == 1 && a.ev == 1 && a.w == 240 && a.h == 320 && a.bh == nil)
+            try await client.execute(uri: "/api/preview/\(id)?fmt=jpeg&e=1", method: .get) { res in
+                #expect(res.status == .ok)
+                let image = try #require(CGImageSourceCreateWithData(Data(buffer: res.body) as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+                #expect(image.width < image.height)
+            }
+            let exported = try await client.execute(uri: "/api/assets/\(id)/export", method: .get) { res in
+                #expect(res.status == .ok)
+                return Data(buffer: res.body)
+            }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try exported.write(to: file)
+            let probe = try #require(VideoProbe.probe(url: file))
+            #expect(probe.width == 240 && probe.height == 320)
+            for _ in 0..<3 {
+                try await client.execute(uri: "/api/assets/\(id)/rotate", method: .post, body: ByteBuffer(string: #"{"clockwise":false}"#)) { res in
+                    #expect(res.status == .ok)
+                }
+            }
+            #expect(try e.services.catalog.catalogAsset(id: id)?.ro == 2)
+            try await client.execute(uri: "/api/assets/\(id)/rotate", method: .post, body: ByteBuffer(string: #"{"clockwise":true}"#)) { _ in }
+            try await client.execute(uri: "/api/assets/\(id)/rotate", method: .post, body: ByteBuffer(string: #"{"clockwise":true}"#)) { _ in }
+            let back = try #require(try e.services.catalog.catalogAsset(id: id))
+            #expect(back.ro == nil && back.ev == 0 && back.w == 320)
         }
     }
 

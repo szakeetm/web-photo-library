@@ -184,9 +184,10 @@
 
 	/** The shown photo has changes still being saved (rotations, a favourite, a trim…). */
 	const changing = $derived(!!asset && pendingOps.has(asset.id));
-	/** One click instead of edit → rotate → done: the current edit turns with the photo. */
+	/** One click instead of edit → rotate → done: the current edit turns with the photo. A video's
+	 *  rotation is kept on the server and applied when playing and exporting. */
 	function rotate(clockwise: boolean) {
-		if (!asset || isVideo || !mayChange([asset.id])) return;
+		if (!asset || trimming || !mayChange([asset.id])) return;
 		resetZoom();
 		rotatePhotos([asset.id], clockwise, {
 			preview: true,
@@ -198,7 +199,7 @@
 				setTimeout(() => ghost?.src === src && (ghost = null), 4000); // never stuck
 			}
 		})
-			.catch((e) => reportError(e, "Couldn't rotate the photo: "));
+			.catch((e) => reportError(e, isVideo ? "Couldn't rotate the video: " : "Couldn't rotate the photo: "));
 	}
 
 	/** Archive / unarchive. When that takes the photo out of this view (archiving in the Library,
@@ -820,11 +821,11 @@
 				<button class="icon-btn" class:on={trimming} onclick={() => (trimming ? (trimming = false) : openTrim())} title="Trim"
 					aria-label="Trim"><Icon name="trim" /></button>
 			{/if}
+			<button class="icon-btn rot" class:busy={changing} onclick={() => rotate(false)} disabled={trimming} title="Rotate left (L)"
+				aria-label="Rotate left"><Icon name="rotate" /></button>
+			<button class="icon-btn rot right" class:busy={changing} onclick={() => rotate(true)} disabled={trimming} title="Rotate right (R)"
+				aria-label="Rotate right"><span class="mirror"><Icon name="rotate" /></span></button>
 			{#if !isVideo}
-				<button class="icon-btn rot" class:busy={changing} onclick={() => rotate(false)} title="Rotate left (L)"
-					aria-label="Rotate left"><Icon name="rotate" /></button>
-				<button class="icon-btn rot right" class:busy={changing} onclick={() => rotate(true)} title="Rotate right (R)"
-					aria-label="Rotate right"><span class="mirror"><Icon name="rotate" /></span></button>
 				<button class="icon-btn" onclick={openEditor} disabled={!canEdit}
 					title={canEdit ? 'Edit (E)' : "Editing needs WebGPU, which this browser doesn't offer"}
 					aria-label="Edit"><Icon name="edit" /></button>

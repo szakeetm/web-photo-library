@@ -123,6 +123,8 @@ public final class ExportService: Sendable {
         let ev: Int
         let dated: Bool
         let trim: (Double, Double)?
+        /// a video's quarter turns clockwise
+        let turns: Int
         let name: String
         let motionExt: String?
         let size: Int64
@@ -130,7 +132,7 @@ public final class ExportService: Sendable {
         /// The type the scan read from the file (e.g. public.heic).
         let mime: String
         let info: ExportInfo
-        var edited: Bool { ev > 0 || dated || trim != nil }
+        var edited: Bool { ev > 0 || dated || trim != nil || turns != 0 }
     }
 
     func items(_ ids: [String]) throws -> [String: Item] {
@@ -159,7 +161,8 @@ public final class ExportService: Sendable {
                        (SELECT m.size FROM motion m WHERE m.assetId = a.id) AS motionSize,
                        (a.dateSource = 'photos' OR EXISTS (SELECT 1 FROM meta_edit me WHERE me.assetId = a.id)) AS dated,
                        (SELECT vt.start FROM video_trim vt WHERE vt.assetId = a.id) AS trimStart,
-                       (SELECT vt."end" FROM video_trim vt WHERE vt.assetId = a.id) AS trimEnd
+                       (SELECT vt."end" FROM video_trim vt WHERE vt.assetId = a.id) AS trimEnd,
+                       (SELECT vr.turns FROM video_rotation vr WHERE vr.assetId = a.id) AS turns
                 FROM asset a
                 WHERE a.id IN (SELECT value FROM json_each(?)) AND a.missingSince IS NULL
                   AND NOT EXISTS (SELECT 1 FROM trash tr WHERE tr.assetId = a.id)
@@ -168,13 +171,15 @@ public final class ExportService: Sendable {
                 guard let rel: String = r["rel"] else { continue }
                 let name = (rel as NSString).lastPathComponent
                 let ts: Double? = r["trimStart"], te: Double? = r["trimEnd"]
+                let turns = (r["kind"] as String) == "video" ? ((r["turns"] as Int?) ?? 0) % 4 : 0
+                let (w, h): (Int, Int) = turns % 2 == 1 ? (r["height"], r["width"]) : (r["width"], r["height"])
                 let info = ExportInfo(
                     title: name, takenAt: r["takenAt"], tzOffset: r["tzOffset"], lat: r["lat"], lon: r["lon"],
                     description: r["description"], favorite: r["favorite"],
                     people: (people[id] ?? []).map { (name: $0.0, x: $0.1, y: $0.2, w: $0.3, h: $0.4) },
-                    albums: albums[id] ?? [], width: r["width"], height: r["height"])
+                    albums: albums[id] ?? [], width: w, height: h)
                 out[id] = Item(id: id, kind: r["kind"], ev: r["editVersion"], dated: r["dated"],
-                               trim: ts.flatMap { s in te.map { (s, $0) } },
+                               trim: ts.flatMap { s in te.map { (s, $0) } }, turns: turns,
                                name: name, motionExt: (r["stillOnly"] as Bool) ? nil : (r["motionRel"] as String?).map { ($0 as NSString).pathExtension },
                                size: r["size"] ?? 0, motionSize: r["motionSize"] ?? 0, mime: r["mime"], info: info)
             }
@@ -367,17 +372,19 @@ public final class ExportService: Sendable {
     }
 
     /// A photo or video with its edits applied, or nil when it has none: pixel edits rendered at full
-    /// size; an adjusted date written into a copy without re-encoding; a trim cut without re-encoding.
+    /// size; an adjusted date written into a copy without re-encoding; a trim cut and a rotation set
+    /// without re-encoding.
     public func editedFile(id: String, format: ImageFormat) async throws -> (url: URL, name: String, temporary: Bool)? {
         guard let a = try catalog.record(id: id), let source = try await catalog.originals.file(id) else { throw EditError.sourceUnavailable }
         let dated = a.writesDateOnExport
         if a.kind == "video" {
             let trim = try VideoTrimService(db: db).trim(id: id)
-            guard trim != nil || dated else { return nil }
+            let turns = try VideoRotationService(db: db).turns(id: id)
+            guard trim != nil || dated || turns != 0 else { return nil }
             let out = try tempURL(ext: source.pathExtension)
             try await VideoCutter.cut(source: source, start: trim?.start ?? 0, end: trim?.end, to: out,
                                       creationDate: dated ? a.takenAt.addingTimeInterval(trim?.start ?? 0) : nil,
-                                      tzOffset: a.tzOffset, ffmpeg: ffmpeg)
+                                      tzOffset: a.tzOffset, turns: turns, ffmpeg: ffmpeg)
             return (out, source.lastPathComponent, true)
         }
         if a.editVersion > 0 {
@@ -446,7 +453,7 @@ public final class ExportService: Sendable {
                              + problems.joined(separator: "\n") + "\n")
             }
             if !unedited.isEmpty {
-                parts.append("These videos couldn't be trimmed or given their adjusted date, and are exported as the originals:\n\n"
+                parts.append("These videos couldn't be trimmed, rotated or given their adjusted date, and are exported as the originals:\n\n"
                              + unedited.joined(separator: "\n") + "\n")
             }
             let text = parts.joined(separator: "\n")

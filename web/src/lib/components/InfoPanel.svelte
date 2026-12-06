@@ -86,7 +86,7 @@
 	$effect(() => {
 		const current = asset.id;
 		editedAt = null;
-		if (asset.ev === 0) return;
+		if (asset.ev === 0 || asset.dur != null) return; // a video's version is its rotation
 		api.edits(current)
 			.then((h) => {
 				if (current === asset.id) editedAt = h.versions.find((v) => v.version === h.current)?.createdAt ?? null;
@@ -254,7 +254,7 @@
 			{#if asset.ev > 0}
 				<dt>Edited</dt>
 				<dd>
-					Yes
+					{asset.ro ? `Rotated ${asset.ro === 2 ? '180°' : asset.ro === 1 ? '90° right' : '90° left'}` : 'Yes'}
 					{#if editedAt}<span class="muted"
 							>· {isoDateTime(editedAt)}</span
 						>{/if}

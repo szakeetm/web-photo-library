@@ -33,8 +33,6 @@
 	const ids = $derived([...selection.ids]);
 	/** Uploads are moved to the Trash; other photos are only hidden there (their files stay where they are). */
 	const allUploads = $derived(ids.length > 0 && ids.every((i) => app.isUpload(i)));
-	/** Videos can't be rotated here (only photos). */
-	const hasPhotos = $derived(ids.some((i) => app.byId.get(i)?.dur == null));
 	const favNext = $derived(nextFavoriteValue(ids.map((i) => app.byId.get(i)?.fav ?? false)));
 	const arcNext = $derived(nextArchiveValue(ids.map((i) => app.byId.get(i)?.arc ?? false)));
 
@@ -112,7 +110,7 @@
 			const k = e.key.toLowerCase();
 			if ((k !== 'l' && k !== 'r') || e.metaKey || e.ctrlKey || e.altKey || trash) return;
 			if (forField(e) || dialogOpen()) return;
-			if (page.state.viewer || picking || dating || downloading || !hasPhotos) return;
+			if (page.state.viewer || picking || dating || downloading || !selection.count) return;
 			e.preventDefault();
 			if (busy) return hint.show('Still saving the previous change… try again in a moment.');
 			rotate(k === 'r');
@@ -229,9 +227,9 @@
 		{/if}
 		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Add to album" aria-label="Add to album"
 			onclick={() => (picking = true)}><Icon name="albumAdd" /></button>
-		<button class="icon-btn" disabled={!hasPhotos || busy || !net.online} title="Rotate left (L)" aria-label="Rotate left"
+		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Rotate left (L)" aria-label="Rotate left"
 			onclick={() => rotate(false)}><Icon name="rotate" /></button>
-		<button class="icon-btn" disabled={!hasPhotos || busy || !net.online} title="Rotate right (R)" aria-label="Rotate right"
+		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Rotate right (R)" aria-label="Rotate right"
 			onclick={() => rotate(true)}><span class="mirror"><Icon name="rotate" /></span></button>
 		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Adjust date & time"
 			aria-label="Adjust date and time" onclick={() => (dating = true)}><Icon name="clock" /></button>

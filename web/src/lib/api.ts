@@ -62,6 +62,9 @@ export interface CatalogAsset {
 	ad?: number;
 	/** video trim [start, end] in seconds (applied when playing and exporting) */
 	tr?: [number, number];
+	/** a video's rotation in quarter turns clockwise, 1–3 (applied when playing and exporting); its `ev` is
+	 *  the same number (the turned poster) and `w`/`h` are as shown */
+	ro?: number;
 	/** archived: left out of the Library view (still in albums, folders, search and the other collections) */
 	arc?: boolean;
 	/** a Live Photo kept as a still (it has no `live` then): the movie stays in its source, exports leave it out */
@@ -150,7 +153,7 @@ export const exportDownloadUrl = (id: string) => `/api/exports/${id}/download`;
 export const exportEntryUrl = (id: string, n: number) => `/api/exports/${id}/entries/${n}`;
 
 /** The trim editor's filmstrip (frames side by side in one image). */
-export const framesUrl = (id: string, n = 12) => `/api/assets/${id}/frames?n=${n}`;
+export const framesUrl = (id: string, n = 12, turns = 0) => `/api/assets/${id}/frames?n=${n}${turns ? `&r=${turns}` : ''}`;
 
 export interface DateChange {
 	shift: number;
@@ -813,6 +816,9 @@ export const api = {
 	setTrim: (id: string, start: number, end: number) =>
 		call<{ asset: CatalogAsset }>(`/api/assets/${id}/trim`, { method: 'PUT', body: JSON.stringify({ start, end }) }),
 	revertTrim: (id: string) => call<{ asset: CatalogAsset }>(`/api/assets/${id}/trim`, { method: 'DELETE' }),
+	/** Turns a video a quarter turn (database only; playing and exports apply it). */
+	rotateVideo: (id: string, clockwise: boolean) =>
+		call<{ asset: CatalogAsset }>(`/api/assets/${id}/rotate`, { method: 'POST', body: JSON.stringify({ clockwise }) }),
 	/** Save as New: a trimmed copy in the uploads folder, as a new video. */
 	trimCopy: (id: string, start: number, end: number) =>
 		call<{ asset: CatalogAsset }>(`/api/assets/${id}/trim/copy`, { method: 'POST', body: JSON.stringify({ start, end }) }),
