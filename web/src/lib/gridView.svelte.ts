@@ -6,7 +6,7 @@ import { codecLabel } from './video';
 import { groupByMonth, localTime, monthLabel } from './dates';
 import type { Section } from './gridLayout';
 
-export type BaseFilter = 'all' | 'favorites' | 'photos' | 'videos' | 'live' | 'edited' | 'screenshots' | 'selfies' | 'portraits';
+export type BaseFilter = 'all' | 'favorites' | 'photos' | 'videos' | 'live' | 'edited' | 'screenshots' | 'selfies' | 'portraits' | 'hdr';
 /** Videos by codec (`vcodec:hevc`, `vcodec:unknown`) or by size class (`vsize:fhd`): the desktop sidebar's Videos subcategories. */
 /** Live Photos by category (`live:p` people & animals, `live:s` scenes, `live:o` objects, `live:still`
  *  kept as still, `live:new` not sorted yet): the desktop sidebar's Live Photos subcategories. */
@@ -16,6 +16,8 @@ export type ViewSort = 'newest' | 'oldest' | 'added' | 'longest' | 'largest';
 export const MF_SCREENSHOT = 1;
 export const MF_SELFIE = 2;
 export const MF_PORTRAIT = 4;
+/** HDR: a photo with a gain map or PQ/HLG pixels, or an HDR video */
+export const MF_HDR = 8;
 
 export const FILTERS: { key: BaseFilter; label: string }[] = [
 	{ key: 'all', label: 'All Items' },
@@ -26,7 +28,8 @@ export const FILTERS: { key: BaseFilter; label: string }[] = [
 	{ key: 'edited', label: 'Edited' },
 	{ key: 'screenshots', label: 'Screenshots' },
 	{ key: 'selfies', label: 'Selfies' },
-	{ key: 'portraits', label: 'Portraits' }
+	{ key: 'portraits', label: 'Portraits' },
+	{ key: 'hdr', label: 'HDR' }
 ];
 
 /** `video`: offered only for videos (the Videos collection, or a Videos filter). */
@@ -115,6 +118,8 @@ export function matches(a: CatalogAsset, f: ViewFilter): boolean {
 			return ((a.mf ?? 0) & MF_SELFIE) !== 0;
 		case 'portraits':
 			return ((a.mf ?? 0) & MF_PORTRAIT) !== 0;
+		case 'hdr':
+			return ((a.mf ?? 0) & MF_HDR) !== 0;
 	}
 }
 

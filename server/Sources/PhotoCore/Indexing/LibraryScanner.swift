@@ -549,6 +549,7 @@ public final class LibraryScanner: @unchecked Sendable {
             a.iso = p.iso; a.aperture = p.aperture; a.shutter = p.shutter; a.focal = p.focal
             a.contentId = p.contentId
             a.mediaFlags = p.mediaFlags
+            a.hdrChecked = true
         case .video(let v, let ext):
             a.kind = "video"
             a.width = v.width; a.height = v.height

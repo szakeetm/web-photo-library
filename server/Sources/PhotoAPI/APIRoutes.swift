@@ -600,7 +600,27 @@ struct APIRoutes {
             return try json(OriginalWhere(onMac: remote == nil, remote: remote.map { Self.remoteName($0.path) }))
         }
 
-        api.get("assets/:id/original") { req, ctx in
+        // Whether a photo is HDR, and how (the info panel): read from the original when it is on the
+        // Mac, else from the Mac's preview of it (nothing is downloaded from a remote for this).
+        api.get("assets/:id/hdr") { _, ctx in
+            guard let id = validId(ctx), let a = try services.catalog.record(id: id), a.kind == "photo" else { throw HTTPError(.notFound) }
+            let store = services.catalog.originals
+            let derivatives = services.derivatives()
+            let info: HDRInfo? = try await offCooperativePool {
+                if try store.pendingFetch(id: id) == nil, let url = try store.original(id: id) { return HDRInfo.read(url) }
+                for format in ImageFormat.allCases where derivatives.exists(id: id, kind: .preview, format: format) {
+                    if var info = HDRInfo.read(derivatives.url(id: id, kind: .preview, format: format)) {
+                        info.fromPreview = true
+                        return info
+                    }
+                }
+                return nil
+            }
+            guard let info else { return Response(status: .noContent) }
+            return try json(info)
+        }
+
+                api.get("assets/:id/original") { req, ctx in
             guard let id = validId(ctx), let url = try await services.catalog.originals.file(id) else { throw HTTPError(.notFound) }
             // the original's own name (a Photos library stores files under UUIDs)
             let name = (try services.catalog.originalName(id: id)) ?? url.lastPathComponent

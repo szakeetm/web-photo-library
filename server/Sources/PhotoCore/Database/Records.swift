@@ -42,6 +42,8 @@ public struct Asset: Codable, Sendable, Equatable, FetchableRecord, PersistableR
     public var fileTzOffset: Int? = nil
     public var fileDateSource: String? = nil
     public var mediaFlags: Int = 0
+    /// `mediaFlags` knows whether the photo is HDR (photos probed before HDR was looked for don't, until HDRBackfill).
+    public var hdrChecked: Bool = false
     /// When the file was first indexed (date added).
     public var addedAt: Date? = nil
     /// Archived (Google Photos): left out of the Library, still in albums, folders, search and the other collections.

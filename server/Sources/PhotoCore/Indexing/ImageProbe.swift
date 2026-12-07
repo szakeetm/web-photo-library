@@ -27,6 +27,8 @@ public enum MediaFlags {
     public static let screenshot = 1
     public static let selfie = 2
     public static let portrait = 4
+    /// HDR: a gain map, or PQ/HLG pixels (HDR videos are marked in the catalog from `videoHDR`)
+    public static let hdr = 8
 
     /// Screenshot file names: iOS/macOS, Android, Windows and some localised macOS names.
     static let screenshotName = try! NSRegularExpression(
@@ -56,6 +58,7 @@ public enum MediaFlags {
                 break
             }
         }
+        if HDRInfo.kind(of: source) != nil { flags |= hdr }
         return flags
     }
 }

@@ -168,7 +168,7 @@ public final class CatalogService: Sendable {
             args = [String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)]
         }
         let rows = try Row.fetchAll(d, sql: """
-            SELECT a.id, a.width, a.height, a.takenAt, a.tzOffset, a.favorite, a.archived, a.stillOnly, a.blurhash, a.editVersion, a.mediaFlags, a.addedAt,
+            SELECT a.id, a.width, a.height, a.takenAt, a.tzOffset, a.favorite, a.archived, a.stillOnly, a.blurhash, a.editVersion, (a.mediaFlags | CASE WHEN a.videoHDR THEN 8 ELSE 0 END) AS mediaFlags, a.addedAt,
                    a.lat, a.lon, a.placeId, a.kind, a.duration, a.videoCodec, a.dateSource = 'photos' AS pd,
                    EXISTS (SELECT 1 FROM motion m WHERE m.assetId = a.id) AS live,
                    \(LiveAnalysis.categorySQL) AS lc,

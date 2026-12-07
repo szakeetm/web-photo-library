@@ -41,7 +41,8 @@
 	const mediaKinds = $derived([
 		{ key: 'selfies', title: 'Selfies', list: app.index.selfies },
 		{ key: 'portraits', title: 'Portraits', list: app.index.portraits },
-		{ key: 'screenshots', title: 'Screenshots', list: app.index.screenshots }
+		{ key: 'screenshots', title: 'Screenshots', list: app.index.screenshots },
+		{ key: 'hdr', title: 'HDR', list: app.index.hdr }
 	]);
 
 	// Selecting albums to delete, download or export several at once. Desktop: buttons in the title

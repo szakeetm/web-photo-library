@@ -84,7 +84,8 @@
 			{ f: 'live' as ViewFilter, label: 'Live Photos', icon: 'live', show: true },
 			{ f: 'selfies' as ViewFilter, label: 'Selfies', icon: 'photos', show: app.index.selfies.length > 0 },
 			{ f: 'portraits' as ViewFilter, label: 'Portraits', icon: 'photos', show: app.index.portraits.length > 0 },
-			{ f: 'screenshots' as ViewFilter, label: 'Screenshots', icon: 'photos', show: app.index.screenshots.length > 0 }
+			{ f: 'screenshots' as ViewFilter, label: 'Screenshots', icon: 'photos', show: app.index.screenshots.length > 0 },
+			{ f: 'hdr' as ViewFilter, label: 'HDR', icon: 'photos', show: app.index.hdr.length > 0 }
 		].filter((l) => l.show)
 	);
 	/** The sidebar's Videos subcategories: by codec (most videos first) and by size class, with counts. */

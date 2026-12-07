@@ -13,6 +13,8 @@ export interface AssetIndex {
 	screenshots: CatalogAsset[];
 	selfies: CatalogAsset[];
 	portraits: CatalogAsset[];
+	/** HDR photos (a gain map, PQ or HLG) and HDR videos */
+	hdr: CatalogAsset[];
 	located: CatalogAsset[];
 	/** Photos of each place, folder and person (in library order). */
 	byPlace: Map<number, CatalogAsset[]>;
@@ -39,6 +41,7 @@ export function buildIndex(assets: CatalogAsset[]): AssetIndex {
 		screenshots: [],
 		selfies: [],
 		portraits: [],
+		hdr: [],
 		located: [],
 		byPlace: new Map(),
 		byFolder: new Map(),
@@ -55,6 +58,7 @@ export function buildIndex(assets: CatalogAsset[]): AssetIndex {
 			if (a.mf & 1) ix.screenshots.push(a);
 			if (a.mf & 2) ix.selfies.push(a);
 			if (a.mf & 4) ix.portraits.push(a);
+			if (a.mf & 8) ix.hdr.push(a);
 		}
 		if (a.dur != null) ix.videos.push(a);
 		if (a.live || a.st) ix.live.push(a); // kept-still ones too: they still have their movie

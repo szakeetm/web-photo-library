@@ -313,10 +313,24 @@ export interface Asset {
 	/** seconds (videos only) */
 	duration: number | null;
 	videoCodec: string | null;
+	/** a video with the HLG or PQ transfer */
+	videoHDR?: boolean;
 	/** the date read from the file (takenAt is the user's date when dateSource is 'user') */
 	fileTakenAt?: string | null;
 	fileTzOffset?: number | null;
 	fileDateSource?: string | null;
+}
+
+/** Whether a photo is HDR, and how (read from the file when asked; see the server's HDRInfo). */
+export interface HDRInfo {
+	/** absent: an SDR photo */
+	kind?: 'gainMap' | 'pq' | 'hlg' | 'extended' | null;
+	/** gain maps in the file: Apple's own, and ISO 21496-1 (read by browsers, Android, Windows) */
+	gainMaps: ('apple' | 'iso')[];
+	/** how much brighter than SDR white it can be shown */
+	headroom?: number | null;
+	/** read from the Mac's preview (the original is only on a remote source) */
+	fromPreview: boolean;
 }
 
 export interface AssetDetail {
@@ -735,6 +749,11 @@ export const api = {
 				return null;
 			}),
 	/** The converted copy, if any: its codec, display size and bytes (info is null from an older server). */
+	/** null when it can't be told (204: neither the original nor a preview is on the Mac). */
+	hdr: (id: string, signal?: AbortSignal) =>
+		fetch(`/api/assets/${id}/hdr`, { signal, cache: 'no-store' }).then((r) =>
+			r.status === 200 ? (r.json() as Promise<HDRInfo>) : null
+		),
 	videoConverted: (id: string) =>
 		call<{ converted?: boolean; convertedInfo?: ConvertedInfo }>(`/api/assets/${id}/video/status?info=1`).then((r) =>
 			r.converted === true ? (r.convertedInfo ?? null) : false

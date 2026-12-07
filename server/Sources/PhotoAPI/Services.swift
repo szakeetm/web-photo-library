@@ -61,6 +61,15 @@ public final class Services: @unchecked Sendable {
         jobs.resumeInterrupted()
         if !inMemory && !dataLocationMissing {
             jobs.enqueueLiveAnalysisIfNeeded()
+            // once: mark the HDR photos indexed before scans looked for HDR (local files only, in the background)
+            let (db, originals, store) = (db, catalog.originals, derivatives())
+            Thread.detachNewThread {
+                Thread.current.qualityOfService = .background
+                do {
+                    let n = try HDRBackfill.run(db: db, originals: originals, derivatives: store)
+                    if n > 0 { print("Marked \(n) HDR photos") }
+                } catch { print("Could not mark HDR photos: \(error)") }
+            }
             // after a restore: catch up with what changed in the library since the backup
             if (try? BackupService.finishRestore(paths, settings: settings)) ?? nil != nil, (try? settings.get(.libraryPath)) ?? nil != nil {
                 _ = jobs.enqueue(.detectChanges)

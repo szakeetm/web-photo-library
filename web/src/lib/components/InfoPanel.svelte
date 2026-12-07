@@ -2,7 +2,7 @@
 	// The viewer's info pane: what is known about the open photo or video, its people, albums, folders,
 	// files and place. On a phone it is a bottom sheet (swipe it down to close; the viewer moves it while
 	// the photo itself is swiped, so its position is the viewer's); from 768 px a side panel.
-	import { api, isPhotosRoot, originalUrl, refreshDetail, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
+	import { api, isPhotosRoot, originalUrl, refreshDetail, type AssetDetail, type CatalogAsset, type HDRInfo } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { captureLabel, isoDateTime } from '#lib/dates.ts';
@@ -92,6 +92,35 @@
 				if (current === asset.id) editedAt = h.versions.find((v) => v.version === h.current)?.createdAt ?? null;
 			})
 			.catch(() => {});
+	});
+
+	/** The open photo's HDR, read from its file on the Mac (undefined while asking, null when unknown). */
+	let hdr = $state<HDRInfo | null | undefined>(undefined);
+	$effect(() => {
+		const current = asset.id;
+		hdr = undefined;
+		if (isVideo || !net.online) return void (hdr = null);
+		const ctl = new AbortController();
+		api.hdr(current, ctl.signal)
+			.then((h) => {
+				if (current === asset.id) hdr = h;
+			})
+			.catch(() => {
+				if (current === asset.id) hdr = null;
+			});
+		return () => ctl.abort();
+	});
+	const hdrKind = { gainMap: 'gain map', pq: 'PQ', hlg: 'HLG', extended: 'floating point' } as const;
+	/** "gain map (Apple + ISO) · up to 4.1× SDR white", leaving out what isn't known. */
+	const hdrDetails = $derived.by(() => {
+		if (!hdr?.kind) return '';
+		const maps = hdr.gainMaps.map((m) => (m === 'iso' ? 'ISO' : 'Apple')).join(' + ');
+		return [
+			hdrKind[hdr.kind] + (maps ? ` (${maps})` : ''),
+			hdr.headroom ? `up to ${hdr.headroom.toFixed(1)}× SDR white` : ''
+		]
+			.filter(Boolean)
+			.join(' · ');
 	});
 
 	/** The open video's file size (the original's length, read with a one-byte range request). */
@@ -225,6 +254,10 @@
 					<dt>Codec</dt>
 					<dd>{codecLabel(detail.asset.videoCodec)}</dd>
 				{/if}
+				{#if detail}
+					<dt>HDR</dt>
+					<dd>{detail.asset.videoHDR ? 'Yes' : 'No'} <span class="muted">{detail.asset.videoHDR ? '(HLG or PQ)' : '(SDR)'}</span></dd>
+				{/if}
 				{#if fileBytes != null}
 					<dt>File size</dt>
 					<dd class="muted">{formatBytes(fileBytes)}</dd>
@@ -232,6 +265,18 @@
 			{:else}
 				<dt>Size</dt>
 				<dd>{asset.w} × {asset.h} <span class="muted">({((asset.w * asset.h) / 1e6).toFixed(1)} MP)</span></dd>
+				{#if hdr !== null}
+					<dt>HDR</dt>
+					<dd>
+						{#if hdr === undefined}<span class="muted">…</span>
+						{:else if hdr.kind}Yes <span class="muted">· {hdrDetails}</span>
+							{#if hdr.gainMaps.length && !hdr.gainMaps.includes('iso')}
+								<span class="muted hint">Apple's format only: shown in HDR on Apple devices; a JPEG export adds an ISO map for others.</span>
+							{/if}
+							{#if hdr.fromPreview}<span class="muted hint">Judged from the Mac's preview: the original is on a remote.</span>{/if}
+						{:else}No <span class="muted">(SDR)</span>{/if}
+					</dd>
+				{/if}
 				{#if detail?.size != null}
 					<dt>File size</dt>
 					<dd>
@@ -521,5 +566,9 @@
 		margin-top: 14px;
 		padding-top: 12px;
 		border-top: 0.5px solid var(--separator);
+	}
+	.hint {
+		display: block;
+		font-size: 12px;
 	}
 </style>

@@ -380,6 +380,11 @@ public final class AppDatabase: Sendable {
             // Video rotations in quarter turns clockwise (database only; applied when playing and exporting).
             try db.execute(sql: "CREATE TABLE video_rotation (assetId TEXT PRIMARY KEY, turns INTEGER NOT NULL, createdAt DATETIME NOT NULL)")
         }
+        m.registerMigration("v29-hdr-checked") { db in
+            // Whether mediaFlags says if the photo is HDR (MediaFlags.hdr): set by probes from now on, and
+            // once for the photos already there by HDRBackfill (without fetching anything from a remote).
+            try db.execute(sql: "ALTER TABLE asset ADD COLUMN hdrChecked BOOLEAN NOT NULL DEFAULT 0")
+        }
         return m
     }
 }

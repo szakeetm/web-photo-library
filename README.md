@@ -64,10 +64,12 @@ Safari tab), with Local mode off; the phone editor shot is older (the Simulator 
   to select a range), reorder-safe membership by content hash, ♥ in the viewer (or press F).
   Albums show oldest to newest. Google Takeout album folders become albums with one click.
 - **Filter and sort** any grid from the title bar: Favourites, Photos, Videos, Live Photos, Edited,
-  Screenshots, Selfies, Portraits; Newest/Oldest First or Recently Added. Albums open oldest first and remember
+  Screenshots, Selfies, Portraits, HDR; Newest/Oldest First or Recently Added. Albums open oldest first and remember
   a change on the device for good; folders open oldest first and people and places newest first, and
   keep a change until the browser session ends.
-  Screenshots, selfies (front camera) and Portrait-mode photos also get Media Types collections.
+  Screenshots, selfies (front camera), Portrait-mode photos and HDR photos and videos also get Media Types
+  collections. The info panel says whether a photo is HDR and how (gain map — Apple's, ISO or both — PQ,
+  HLG) and how much brighter than SDR white it can be shown.
 - **Adjust Date & Time** for one photo (info panel) or a selection: shift them all (spacing kept),
   set them all to one time, or change the time zone. Kept in the database only — the files never
   change, re-indexing keeps it — and written into exported copies. Revert goes back to the file's date.
