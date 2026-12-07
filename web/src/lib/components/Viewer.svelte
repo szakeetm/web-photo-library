@@ -118,6 +118,10 @@
 
 	const SLIDE_GAP = 24;
 	const pitch = $derived(vw + SLIDE_GAP);
+	/** The slides only get GPU layers of their own while they move: a layer kept at rest is drawn from
+	 *  raster tiles, and Chromium on Windows can leave faint seams between them (fixed lines across the
+	 *  photo until the window is resized). */
+	const moving = $derived(dx !== 0 || dy !== 0 || animating || closing);
 	const dismissProgress = $derived(scale === 1 ? Math.min(1, Math.max(0, dy) / 300) : 0);
 
 	const displayable = ['public.jpeg', 'public.png', 'org.webmproject.webp', 'com.compuserve.gif'];
@@ -701,6 +705,7 @@
 					class="slide"
 					class:current={s.o === 0}
 					class:animating
+					class:moving
 					style="transform: translate({s.o * pitch + dx}px, {s.o === 0 ? (dy < 0 ? dy * 0.35 : dy) : 0}px) scale({s.o === 0
 						? 1 - dismissProgress * 0.3
 						: 1})"
@@ -940,6 +945,8 @@
 	.slide {
 		position: absolute;
 		inset: 0;
+	}
+	.slide.moving {
 		will-change: transform;
 	}
 	.frame {
