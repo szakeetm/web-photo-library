@@ -21,10 +21,12 @@ public struct ExportOptions: Codable, Sendable, Equatable {
     public var sidecar: Sidecar = .none
     /// One folder per album, or `YYYY/YYYY-MM` folders by the photo's local date.
     public var organize: Organize = .flat
+    /// Photos in other formats (HEIC, PNG, RAW…) converted to JPEG, edited ones rendered as JPEG.
+    public var photosAsJPEG: Bool = false
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case ids, albums, library, content, editFormat, livePhotoVideo, sidecar, organize }
+    enum CodingKeys: String, CodingKey { case ids, albums, library, content, editFormat, livePhotoVideo, sidecar, organize, photosAsJPEG }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ids = try c.decodeIfPresent([String].self, forKey: .ids)
@@ -35,9 +37,10 @@ public struct ExportOptions: Codable, Sendable, Equatable {
         livePhotoVideo = try c.decodeIfPresent(Bool.self, forKey: .livePhotoVideo) ?? true
         sidecar = try c.decodeIfPresent(Sidecar.self, forKey: .sidecar) ?? .none
         organize = try c.decodeIfPresent(Organize.self, forKey: .organize) ?? .flat
+        photosAsJPEG = try c.decodeIfPresent(Bool.self, forKey: .photosAsJPEG) ?? false
     }
 
-    public var format: ImageFormat { editFormat == "heic" ? .heic : .jpeg }
+    public var format: ImageFormat { editFormat == "heic" && !photosAsJPEG ? .heic : .jpeg }
 }
 
 /// One file of an export.
@@ -49,6 +52,8 @@ public struct ExportEntry: Sendable {
         case edited(assetId: String)
         /// A Live Photo's video, with the adjusted date when `dated`.
         case motion(assetId: String, dated: Bool)
+        /// The original photo converted to JPEG, with the adjusted date when `dated`.
+        case jpeg(assetId: String, dated: Bool)
         case data(Data)
     }
     public var path: String
@@ -67,7 +72,7 @@ public struct ExportEntry: Sendable {
     /// The photo or video it comes from (nil for sidecars and other generated files).
     public var assetId: String? {
         switch source {
-        case .original(let id), .edited(let id), .motion(let id, _): id
+        case .original(let id), .edited(let id), .motion(let id, _), .jpeg(let id, _): id
         case .data: nil
         }
     }
@@ -133,6 +138,9 @@ public final class ExportService: Sendable {
         let mime: String
         let info: ExportInfo
         var edited: Bool { ev > 0 || dated || trim != nil || turns != 0 }
+        /// About how big the photo is as a JPEG (quality 0.92 with its gain maps: ~0.35 bytes a pixel;
+        /// a HEIC is often a third of that). The original's size when the dimensions aren't known.
+        var jpegBytes: Int64 { info.width > 0 && info.height > 0 ? Int64(Double(info.width * info.height) * 0.35) : size }
     }
 
     func items(_ ids: [String]) throws -> [String: Item] {
@@ -257,7 +265,13 @@ public final class ExportService: Sendable {
             // the photo or video
             var mediaName = base + (ext.isEmpty ? "" : "." + ext)
             var forceXMP = false
-            if useEdited {
+            // (decided from the type the scan read: planning never fetches a remote original)
+            let convert = o.photosAsJPEG && it.kind == "photo" && JPEGConverter.converts(type: it.mime)
+            if convert && !(useEdited && it.ev > 0) {
+                mediaName = base + ".jpg"
+                entries.append(ExportEntry(path: prefix + mediaName, source: .jpeg(assetId: id, dated: useEdited && it.dated), modified: date,
+                                           bytes: it.jpegBytes))
+            } else if useEdited {
                 if it.kind == "photo" && it.ev > 0 {
                     mediaName = base + (o.format == .heic ? ".heic" : ".jpg")
                     entries.append(ExportEntry(path: prefix + mediaName, source: .edited(assetId: id), modified: date, bytes: it.size))
@@ -297,8 +311,13 @@ public final class ExportService: Sendable {
             // the originals of edited items
             if o.content == .both && it.edited {
                 let oprefix = "Originals/" + prefix
-                entries.append(ExportEntry(path: oprefix + base + (ext.isEmpty ? "" : "." + ext), source: .original(assetId: id),
-                                           modified: date, bytes: it.size))
+                if convert {
+                    entries.append(ExportEntry(path: oprefix + base + ".jpg", source: .jpeg(assetId: id, dated: false), modified: date,
+                                               bytes: it.jpegBytes))
+                } else {
+                    entries.append(ExportEntry(path: oprefix + base + (ext.isEmpty ? "" : "." + ext), source: .original(assetId: id),
+                                               modified: date, bytes: it.size))
+                }
                 if o.livePhotoVideo, it.kind == "photo", let mext = it.motionExt, it.dated {
                     entries.append(ExportEntry(path: oprefix + base + "." + mext.uppercased(), source: .motion(assetId: id, dated: false),
                                                modified: date, bytes: it.motionSize))
@@ -339,13 +358,22 @@ public final class ExportService: Sendable {
 
     /// `resolve`, plus `unedited` when a video couldn't be cut or dated (a format the cutter can't
     /// write, a damaged file): the original goes in its place rather than one video stopping the export.
-    func resolveNoting(_ entry: ExportEntry, format: ImageFormat) async throws -> (url: URL, temporary: Bool, unedited: Bool)? {
+    public func resolveNoting(_ entry: ExportEntry, format: ImageFormat) async throws -> (url: URL, temporary: Bool, unedited: Bool)? {
         switch entry.source {
         case .data:
             return nil
         case .original(let id):
             guard let url = try await catalog.originals.file(id) else { throw ExportError.missing(entry.path) }
             return (url, false, false)
+        case .jpeg(let id, let dated):
+            do {
+                guard let url = try await jpegFile(id: id, dated: dated) else { throw ExportError.missing(entry.path) }
+                return (url, true, false)
+            } catch is JPEGConverter.Failure {
+                // can't be converted (damaged, a RAW this macOS can't read, animated): the original instead
+                guard let url = try await catalog.originals.file(id) else { throw ExportError.missing(entry.path) }
+                return (url, false, true)
+            }
         case .motion(let id, let dated):
             guard let url = try await catalog.originals.motionFile(id) else { throw ExportError.missing(entry.path) }
             guard dated, let a = try catalog.record(id: id) else { return (url, false, false) }
@@ -400,6 +428,17 @@ public final class ExportService: Sendable {
         return (out, source.lastPathComponent, true)
     }
 
+    /// The original photo as a JPEG (a temporary file), with its adjusted date when `dated`; nil when
+    /// the original isn't available.
+    public func jpegFile(id: String, dated: Bool) async throws -> URL? {
+        guard let a = try catalog.record(id: id), let source = try await catalog.originals.file(id) else { return nil }
+        let out = try tempURL(ext: "jpg")
+        let date = dated && a.writesDateOnExport ? (a.takenAt, a.tzOffset) : nil
+        // a full-size decode and encode: seconds of work, kept off the threads requests share
+        try await offCooperativePool { try JPEGConverter.convert(source: source, to: out, date: date) }
+        return out
+    }
+
     func tempURL(ext: String) throws -> URL {
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
         return workDir.appendingPathComponent(UUID().uuidString + (ext.isEmpty ? "" : "." + ext))
@@ -416,7 +455,9 @@ public final class ExportService: Sendable {
                     alreadyThere: (ExportEntry) -> Bool = { _ in false }) async throws {
         var problems: [String] = []
         var unedited: [String] = []
-        for (i, e) in entries.enumerated() {
+        var unconverted: [String] = []
+        for (i, entry) in entries.enumerated() {
+            var e = entry
             if isCancelled() { throw ExportError.cancelled }
             // originals only on a remote source come in batches, ahead of being written
             if i % Self.prefetchBatch == 0 {
@@ -440,13 +481,19 @@ public final class ExportService: Sendable {
                 }
                 if let f {
                     defer { if f.temporary { try? FileManager.default.removeItem(at: f.url) } }
-                    if f.unedited { unedited.append(e.path) }
+                    if f.unedited, case .jpeg = e.source {
+                        // the original, under its own extension
+                        e.path = Self.renamed(e.path, ext: f.url.pathExtension)
+                        unconverted.append(e.path)
+                    } else if f.unedited {
+                        unedited.append(e.path)
+                    }
                     try await write(e, f.url, nil)
                 }
             }
             progress(i + 1)
         }
-        if !problems.isEmpty || !unedited.isEmpty {
+        if !problems.isEmpty || !unedited.isEmpty || !unconverted.isEmpty {
             var parts: [String] = []
             if !problems.isEmpty {
                 parts.append("These files weren't available (moved or deleted since the last scan) and aren't in this export:\n\n"
@@ -456,6 +503,10 @@ public final class ExportService: Sendable {
                 parts.append("These videos couldn't be trimmed, rotated or given their adjusted date, and are exported as the originals:\n\n"
                              + unedited.joined(separator: "\n") + "\n")
             }
+            if !unconverted.isEmpty {
+                parts.append("These photos couldn't be converted to JPEG (damaged, animated, or a format this Mac can't read), and are exported as the originals:\n\n"
+                             + unconverted.joined(separator: "\n") + "\n")
+            }
             let text = parts.joined(separator: "\n")
             let report = ExportEntry(path: Self.problemsFile, source: .data(Data(text.utf8)), modified: Date())
             try await write(report, nil, Data(text.utf8))
@@ -463,6 +514,12 @@ public final class ExportService: Sendable {
     }
 
     public static let problemsFile = "Export problems.txt"
+
+    /// `path` with its extension replaced by `ext` (kept when `ext` is empty).
+    static func renamed(_ path: String, ext: String) -> String {
+        guard !ext.isEmpty else { return path }
+        return (path as NSString).deletingPathExtension + "." + ext
+    }
 
     /// How many entries' originals are fetched from remote sources at once: enough for parallel
     /// transfers to pay off, few enough that a big export doesn't overflow the originals cache.
@@ -473,7 +530,7 @@ public final class ExportService: Sendable {
         var ids: [String] = [], motion: [String] = []
         for e in entries {
             switch e.source {
-            case .original(let id), .edited(let id): ids.append(id)
+            case .original(let id), .edited(let id), .jpeg(let id, _): ids.append(id)
             case .motion(let id, _): motion.append(id)
             case .data: break
             }
@@ -499,7 +556,7 @@ public final class ExportService: Sendable {
             let size = (attrs[.size] as? NSNumber)?.int64Value ?? -1
             switch entry.source {
             case .original, .motion(_, false), .data: return size == entry.bytes
-            case .edited, .motion(_, true): return size > 0
+            case .edited, .motion(_, true), .jpeg: return size > 0
             }
         }
     }

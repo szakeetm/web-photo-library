@@ -3,6 +3,7 @@ import Hummingbird
 import NIOCore
 import HTTPTypes
 import PhotoCore
+import UniformTypeIdentifiers
 
 struct ErrorBody: Encodable { let error: String; var updateRequired: Bool? = nil }
 /// GET /api/assets/:id/original/where: whether the original is on the Mac, else the rclone remote's name.
@@ -462,6 +463,34 @@ struct APIRoutes {
                     .cacheControl: "private, no-store",
                 ], body: body)
             }
+        }
+
+        // One photo as a JPEG: the original converted (metadata and HDR kept), with its adjusted date if any
+        // (`dated=0`: without, like an original).
+        api.get("assets/:id/jpeg") { req, ctx in
+            guard let id = validId(ctx), let a = try services.catalog.record(id: id) else { throw HTTPError(.notFound) }
+            guard a.kind == "photo", JPEGConverter.converts(type: a.mime) else {
+                let jpeg = a.kind == "photo" && (UTType(a.mime)?.conforms(to: .jpeg) ?? false)
+                return errorResponse(.badRequest, jpeg ? "This photo is already a JPEG." : "This file can't be converted to JPEG.")
+            }
+            let dated = req.uri.queryParameters.get("dated") != "0"
+            guard let name = try services.catalog.originalName(id: id) else { throw HTTPError(.notFound) }
+            let exporter = ExportService(db: services.db, catalog: services.catalog, edits: services.edits, ffmpeg: services.ffmpeg,
+                                         cacheDir: services.paths.cacheDir)
+            ExportWork.sweep(services.paths.cacheDir)
+            // the original first (maybe a download from a remote): a render slot is only held to convert
+            _ = try await services.catalog.originals.file(id)
+            let url: URL?
+            do { url = try await renderingSlot(if: true) { try await exporter.jpegFile(id: id, dated: dated) } } catch let e as JPEGConverter.Failure {
+                return errorResponse(e == .animated ? .badRequest : .internalServerError, e.description)
+            }
+            guard let url else { return errorResponse(.conflict, EditError.sourceUnavailable.description) }
+            let filename = ((name as NSString).lastPathComponent as NSString).deletingPathExtension + ".jpg"
+            return Response(status: .ok, headers: [
+                .contentType: "image/jpeg",
+                .contentDisposition: "attachment; filename*=UTF-8''\(percentEncoded(filename))",
+                .cacheControl: "private, no-store",
+            ], body: streamedFile(url, delete: true))
         }
 
         api.head("assets/:id") { _, ctx in

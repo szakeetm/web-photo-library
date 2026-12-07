@@ -16,8 +16,10 @@
 	import { repeat } from '#lib/repeat.ts';
 	import {
 		api,
+		convertsToJPEG,
 		exportDownloadUrl,
 		exportUrl,
+		jpegUrl,
 		motionDownloadUrl,
 		originalUrl,
 		type ExportEstimate,
@@ -76,9 +78,12 @@
 	const edited = $derived(assets.filter(isEdited).length);
 	const pixelEdited = $derived(assets.filter((a) => a.ev > 0 && a.dur == null).length);
 	const live = $derived(assets.filter((a) => a.live && a.dur == null).length);
+	/** photos in another format than JPEG (HEIC, PNG, RAW…), which can be converted */
+	const notJPEG = $derived(assets.filter(convertsToJPEG).length);
 
 	let content = $state<ExportOptions['content']>('edited');
 	let fmt = $state<ImageFmt>('jpeg');
+	let asJPEG = $state(false);
 	let withMotion = $state(true);
 	let sidecar = $state<ExportOptions['sidecar']>('none');
 	// svelte-ignore state_referenced_locally
@@ -149,16 +154,30 @@
 	/** What to fetch: [url, fallback name, use this name even if the server names it]. */
 	function plan(): [string, string, boolean?][] {
 		const out: [string, string, boolean?][] = [];
+		// no folders in a share sheet: IMG_1.CR2 and IMG_1.JPG as JPEGs must not both be IMG_1.jpg
+		const taken = new Set<string>();
+		const unique = (name: string) => {
+			const m = /^(.*?)(\.[^.]*)?$/.exec(name)!;
+			let n = name;
+			for (let i = 2; taken.has(n.toLowerCase()); i++) n = `${m[1]} (${i})${m[2] ?? ''}`;
+			taken.add(n.toLowerCase());
+			return n;
+		};
+		const push = (e: [string, string, boolean?]) => out.push([e[0], unique(e[1]), true]);
 		for (const a of assets) {
 			const base = a.name.replace(/\.[^.]*$/, '');
 			const ext0 = a.name.split('.').pop();
+			const convert = asJPEG && convertsToJPEG(a);
+			// the original, or its JPEG (without an adjusted date, like the original)
+			const original = (suffix = ''): [string, string] =>
+				convert ? [jpegUrl(a.id, false), `${base}${suffix}.jpg`] : [originalUrl(a.id), `${base}${suffix}.${ext0}`];
 			if (edited && content !== 'original' && isEdited(a)) {
-				const ext = a.ev > 0 && a.dur == null ? (fmt === 'heic' ? 'heic' : 'jpg') : ext0;
-				out.push([exportUrl(a.id, fmt), `${base}.${ext}`]);
-				// both: the original next to it, named apart (no folders in a share sheet)
-				if (content === 'both') out.push([originalUrl(a.id), `${base} (Original).${ext0}`, true]);
-			} else out.push([originalUrl(a.id), a.name]);
-			if (withMotion && a.live && a.dur == null) out.push([motionDownloadUrl(a.id), `${base}.MOV`]);
+				if (a.ev > 0 && a.dur == null) push([exportUrl(a.id, asJPEG ? 'jpeg' : fmt), `${base}.${asJPEG || fmt === 'jpeg' ? 'jpg' : 'heic'}`]);
+				else if (convert) push([jpegUrl(a.id), `${base}.jpg`]); // the adjusted date written into the JPEG
+				else push([exportUrl(a.id, fmt), `${base}.${ext0}`]);
+				if (content === 'both') push(original(' (Original)'));
+			} else push(convert ? original() : [originalUrl(a.id), a.name]);
+			if (withMotion && a.live && a.dur == null) push([motionDownloadUrl(a.id), `${base}.MOV`]);
 		}
 		return out;
 	}
@@ -207,7 +226,8 @@
 		return {
 			...(library ? { library: true } : albumList.length ? { albums: albumList.map((a) => a.id) } : { ids: assets.map((a) => a.id) }),
 			content: edited ? content : 'original',
-			editFormat: fmt,
+			editFormat: asJPEG ? 'jpeg' : fmt,
+			photosAsJPEG: asJPEG && notJPEG > 0,
 			livePhotoVideo: withMotion,
 			sidecar,
 			organize
@@ -312,7 +332,7 @@
 					><input type="radio" bind:group={content} value="both" /> Both
 					<span class="muted">{viaShare ? '(originals named “… (Original)”)' : '(originals of edited items in an Originals folder)'}</span></label
 				>
-				{#if content !== 'original' && pixelEdited}
+				{#if content !== 'original' && pixelEdited && !asJPEG}
 					<div class="fmt">
 						<span class="muted">Edited photos as</span>
 						<label><input type="radio" bind:group={fmt} value="jpeg" /> JPEG</label>
@@ -320,6 +340,17 @@
 					</div>
 				{/if}
 				<p class="note muted">Photo edits, adjusted dates and video trims.</p>
+			</fieldset>
+		{/if}
+		{#if notJPEG}
+			<fieldset>
+				<legend>{notJPEG} {notJPEG === 1 ? 'photo' : 'photos'} in HEIC or another format</legend>
+				<label><input type="radio" bind:group={asJPEG} value={false} /> Keep the format</label>
+				<label><input type="radio" bind:group={asJPEG} value={true} /> Convert to JPEG</label>
+				<p class="note muted">
+					JPEG opens everywhere (Windows, older apps), and files get bigger. HDR photos stay HDR: the Mac keeps their gain
+					map.{edited && content !== 'original' && pixelEdited ? ' Edited photos are saved as JPEG too.' : ''}
+				</p>
 			</fieldset>
 		{/if}
 		{#if live}

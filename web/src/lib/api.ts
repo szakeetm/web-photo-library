@@ -110,6 +110,8 @@ export interface ExportOptions {
 	livePhotoVideo: boolean;
 	sidecar: 'none' | 'google' | 'xmp';
 	organize: 'flat' | 'albums' | 'years' | 'months';
+	/** photos in other formats (HEIC, PNG, RAW…) converted to JPEG on the Mac, edited ones rendered as JPEG */
+	photosAsJPEG?: boolean;
 }
 
 export interface ExportStatus {
@@ -622,6 +624,13 @@ export const videoStatusUrl = (id: string) => `/api/assets/${id}/video/status${h
 export const videoDownloadUrl = (id: string) => `/api/assets/${id}/video/download`;
 export const motionUrl = (id: string) => `/api/assets/${id}/motion${h264('?')}`;
 export const exportUrl = (id: string, fmt: ImageFmt) => `/api/assets/${id}/export?fmt=${fmt}`;
+/** A photo's original converted to JPEG on the Mac (metadata and HDR kept); `dated`: an adjusted date
+ *  written in, as in an edited export (without it, like the original). */
+export const jpegUrl = (id: string, dated = true) => `/api/assets/${id}/jpeg${dated ? '' : '?dated=0'}`;
+/** A photo the Mac would convert for a JPEG download: a still in another format (not GIF or a HEIF
+ *  sequence, whose animation would go). Decided from the name (the server checks the file's real type). */
+export const convertsToJPEG = (a: CatalogAsset) =>
+	a.dur == null && /\.[^./]+$/.test(a.name) && !/\.(jpe?g|jpe|jfif|gif|heics)$/i.test(a.name);
 /** A Live Photo's motion clip as a file (the original MOV, named like the still). */
 export const motionDownloadUrl = (id: string) => `/api/assets/${id}/motion/download`;
 

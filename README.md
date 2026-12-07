@@ -97,7 +97,10 @@ Safari tab), with Local mode off; the phone editor shot is older (the Simulator 
   place, description, favourite, albums and people as keywords, named faces); all in one folder, one
   per album or `YYYY/YYYY-MM` folders. The Mac streams it as one ZIP, or — on the Mac itself — writes
   it into a folder you choose. Edits are applied without re-encoding where possible (an adjusted date
-  is rewritten into the same JPEG/HEIC, trims are cut losslessly). On the iPhone: the files, with or
+  is rewritten into the same JPEG/HEIC, trims are cut losslessly). Photos in HEIC, PNG, RAW… can be
+  saved as JPEG instead (one photo or a whole export), converted on the Mac when asked; metadata and
+  HDR are kept (the gain maps go into the JPEG, older iPhone photos get an ISO gain map that Windows
+  and Android read too). On the iPhone: the files, with or
   without edits, through the share sheet, plus each Live
   Photo's video (.MOV named like the still) if wanted. Edited stills keep the Live Photo's content
   identifier, so importing the photo and its .MOV together into Photos on a Mac gives the Live Photo

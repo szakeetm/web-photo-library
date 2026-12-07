@@ -338,7 +338,7 @@ extension APIRoutes {
             return try json(job.entries.map {
                 let exact = switch $0.source {
                 case .original, .motion(_, false), .data: true
-                case .edited, .motion(_, true): false
+                case .edited, .motion(_, true), .jpeg: false
                 }
                 return ExportEntryInfo(path: $0.path, bytes: $0.bytes, modified: Int64(($0.modified.timeIntervalSince1970 * 1000).rounded()),
                                        exact: exact)
@@ -370,12 +370,19 @@ extension APIRoutes {
                 // the original first (maybe a download from a remote): a render slot is only held to render
                 let id: String
                 switch entry.source {
-                case .original(let i), .edited(let i): id = i; _ = try await services.catalog.originals.file(i)
+                case .original(let i), .edited(let i), .jpeg(let i, _): id = i; _ = try await services.catalog.originals.file(i)
                 case .motion(let i, _): id = i; _ = try await services.catalog.originals.motionFile(i)
                 case .data: throw HTTPError(.notFound)
                 }
                 let format = job.options.format
-                f = try await renderingSlot(if: rendersOnExport(id)) { try await service.resolve(entry, format: format) }
+                var converts = false
+                if case .jpeg = entry.source { converts = true }
+                let r = try await renderingSlot(if: converts || rendersOnExport(id)) { try await service.resolveNoting(entry, format: format) }
+                // a photo that couldn't be converted: skipped (its original would land under a .jpg name)
+                if converts, r?.unedited == true {
+                    return errorResponse(.gone, "Couldn't be converted to JPEG (damaged, animated, or a format this Mac can't read): \(entry.path)")
+                }
+                f = r.map { ($0.url, $0.temporary) }
             } catch where ExportService.isMissing(error) {
                 return errorResponse(.gone, "Not available (moved or deleted since the last scan): \(entry.path)")
             }

@@ -4,7 +4,7 @@
 	// converted copy. Phones get the share sheet (needs a fresh tap once the file is ready); desktops
 	// download. Videos download as links (they can be hundreds of MB), except in an iOS Home Screen app,
 	// where any download traps the app: there they are read into memory for the share sheet too.
-	import { api, CLIENT_API_VERSION, exportUrl, originalUrl, videoDownloadUrl, type CatalogAsset, type ConvertedInfo } from '#lib/api.ts';
+	import { api, CLIENT_API_VERSION, convertsToJPEG, exportUrl, jpegUrl, originalUrl, videoDownloadUrl, type CatalogAsset, type ConvertedInfo } from '#lib/api.ts';
 	import { ensureOk, iosStandalone, isIOS, responseFile, saveBlob } from '#lib/download.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { codecLabel } from '#lib/video.ts';
@@ -17,6 +17,8 @@
 	let phase = $state<'choose' | 'waiting' | 'downloading' | 'assembling' | 'ready' | 'error'>('choose');
 	/** The chosen file is an edit the Mac renders before sending it. */
 	let rendering = $state(false);
+	/** The chosen file is the original the Mac converts to JPEG before sending it. */
+	let converting = $state(false);
 	/** The Mac first gets the original from this rclone remote (e.g. "pcloud"); null when it has it. */
 	let fetchingFrom = $state<string | null>(null);
 	let file = $state<File | null>(null);
@@ -60,8 +62,9 @@
 	const originalDetails = $derived(details(asset.vc, asset.w, asset.h, asset.sz));
 	const convertedDetails = $derived(converted ? details(converted.codec, converted.w, converted.h, converted.size) : '');
 
-	async function prepare(url: string, fallback: string, render = false) {
-		rendering = render;
+	async function prepare(url: string, fallback: string, render: boolean | 'convert' = false) {
+		rendering = render === true;
+		converting = render === 'convert';
 		received = 0;
 		expected = null;
 		fetchingFrom = null;
@@ -176,16 +179,24 @@
 			<button class="opt" onclick={() => prepare(originalUrl(asset.id), asset.name)}>
 				Original <span>unchanged file{asset.ev > 0 || asset.md ? ', without edits' : asset.pd ? ', without the date from Photos' : ''}</span>
 			</button>
+			{#if asset.ev === 0 && convertsToJPEG(asset)}
+				<!-- HEIC, PNG, RAW…: Windows and many apps want a JPEG. The Mac keeps the gain map, so HDR stays HDR. -->
+				<button class="opt" onclick={() => prepare(jpegUrl(asset.id), asset.name.replace(/\.[^.]*$/, '') + '.jpg', 'convert')}>
+					JPEG <span>converted, for Windows and most apps; HDR is kept{dated ? `, ${asset.md ? 'adjusted date' : 'date from Photos'} written in` : ''}</span>
+				</button>
+			{/if}
 		{/if}
 		<button class="btn cancel" onclick={cancel}>Cancel</button>
 	{:else if phase === 'waiting'}
-		<h3>{fetchingFrom ? `Getting it from ${fetchingFrom}…` : rendering ? 'Rendering…' : 'Requesting…'}</h3>
+		<h3>{fetchingFrom ? `Getting it from ${fetchingFrom}…` : rendering ? 'Rendering…' : converting ? 'Converting…' : 'Requesting…'}</h3>
 		<p class="muted">
 			{fetchingFrom
-				? `The original isn't on the Mac yet: the Mac is downloading it from ${fetchingFrom}${rendering ? ', then applies your changes' : ''}. This can take from seconds to a few minutes; the download to this device starts after that.`
+				? `The original isn't on the Mac yet: the Mac is downloading it from ${fetchingFrom}${rendering ? ', then applies your changes' : converting ? ', then converts it' : ''}. This can take from seconds to a few minutes; the download to this device starts after that.`
 				: rendering
 					? 'The Mac is applying your edits to the full-resolution original. This takes a few seconds.'
-					: 'Asking the Mac for the file.'}
+					: converting
+						? 'The Mac is saving the full-resolution original as a JPEG. This takes a moment.'
+						: 'Asking the Mac for the file.'}
 		</p>
 		<div class="bar indeterminate"><div></div></div>
 		<button class="btn cancel" onclick={cancel}>Cancel</button>
