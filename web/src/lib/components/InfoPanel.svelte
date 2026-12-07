@@ -110,8 +110,8 @@
 			});
 		return () => ctl.abort();
 	});
-	const hdrKind = { gainMap: 'gain map', pq: 'PQ', hlg: 'HLG', extended: 'floating point' } as const;
-	/** "gain map (Apple + ISO) · up to 4.1× SDR white", leaving out what isn't known. */
+	const hdrKind = { gainMap: 'Gain map', pq: 'PQ', hlg: 'HLG', extended: 'Floating point' } as const;
+	/** "Gain map (Apple + ISO) · up to 4.1× SDR white", leaving out what isn't known. */
 	const hdrDetails = $derived.by(() => {
 		if (!hdr?.kind) return '';
 		const maps = hdr.gainMaps.map((m) => (m === 'iso' ? 'ISO' : 'Apple')).join(' + ');
@@ -232,7 +232,7 @@
 					{#if detail?.asset.lens}<div class="muted">{detail.asset.lens}</div>{/if}
 					<div class="muted">
 						{[
-							detail?.asset.aperture ? `ƒ/${detail.asset.aperture}` : '',
+							detail?.asset.aperture ? `ƒ/${+detail.asset.aperture.toFixed(1)}` : '',
 							fmtExposure(detail?.asset.shutter ?? null),
 							detail?.asset.iso ? `ISO ${detail.asset.iso}` : '',
 							detail?.asset.focal ? `${Math.round(detail.asset.focal)} mm` : ''
@@ -254,9 +254,9 @@
 					<dt>Codec</dt>
 					<dd>{codecLabel(detail.asset.videoCodec)}</dd>
 				{/if}
-				{#if detail}
+				{#if detail?.asset.videoHDR}
 					<dt>HDR</dt>
-					<dd>{detail.asset.videoHDR ? 'Yes' : 'No'} <span class="muted">{detail.asset.videoHDR ? '(HLG or PQ)' : '(SDR)'}</span></dd>
+					<dd>HLG or PQ</dd>
 				{/if}
 				{#if fileBytes != null}
 					<dt>File size</dt>
@@ -265,17 +265,9 @@
 			{:else}
 				<dt>Size</dt>
 				<dd>{asset.w} × {asset.h} <span class="muted">({((asset.w * asset.h) / 1e6).toFixed(1)} MP)</span></dd>
-				{#if hdr !== null}
+				{#if hdr?.kind}
 					<dt>HDR</dt>
-					<dd>
-						{#if hdr === undefined}<span class="muted">…</span>
-						{:else if hdr.kind}Yes <span class="muted">· {hdrDetails}</span>
-							{#if hdr.gainMaps.length && !hdr.gainMaps.includes('iso')}
-								<span class="muted hint">Apple's format only: shown in HDR on Apple devices; a JPEG export adds an ISO map for others.</span>
-							{/if}
-							{#if hdr.fromPreview}<span class="muted hint">Judged from the Mac's preview: the original is on a remote.</span>{/if}
-						{:else}No <span class="muted">(SDR)</span>{/if}
-					</dd>
+					<dd>{hdrDetails}</dd>
 				{/if}
 				{#if detail?.size != null}
 					<dt>File size</dt>
@@ -566,9 +558,5 @@
 		margin-top: 14px;
 		padding-top: 12px;
 		border-top: 0.5px solid var(--separator);
-	}
-	.hint {
-		display: block;
-		font-size: 12px;
 	}
 </style>
