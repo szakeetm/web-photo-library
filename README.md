@@ -14,16 +14,16 @@ iPhone Home Screen app, reached privately over [Tailscale](https://tailscale.com
 | Desktop | iPhone |
 |---|---|
 | ![Library timeline on desktop](docs/screenshots/desktop-library.jpg) | ![Library timeline on iPhone](docs/screenshots/mobile-library.jpg) |
+| ![Photo editor on desktop](docs/screenshots/desktop-editor.jpg) | ![Photo editor on iPhone](docs/screenshots/mobile-editor.jpg) |
 | ![Filter and sort menu on desktop](docs/screenshots/desktop-filter.jpg) | ![Filter and sort menu on iPhone](docs/screenshots/mobile-filter.jpg) |
 | ![Photo viewer on desktop](docs/screenshots/desktop-viewer.jpg) | ![Photo viewer on iPhone](docs/screenshots/mobile-viewer.jpg) |
-| ![Photo editor on desktop](docs/screenshots/desktop-editor.jpg) | ![Photo editor on iPhone](docs/screenshots/mobile-editor.jpg) |
 | ![Trimming a video on desktop](docs/screenshots/desktop-trim.jpg) | ![Trimming a video on iPhone](docs/screenshots/mobile-trim.jpg) |
 | ![Albums and collections on desktop](docs/screenshots/desktop-albums.jpg) | ![Albums on iPhone](docs/screenshots/mobile-albums.jpg) |
 | ![Exporting the library: originals and edits, XMP sidecars, by month](docs/screenshots/desktop-export.jpg) | ![Exporting an album on iPhone](docs/screenshots/mobile-export.jpg) |
 | ![Exporting a selection on desktop](docs/screenshots/desktop-download.jpg) | ![Selecting photos by dragging a finger on iPhone](docs/screenshots/mobile-select.jpg) |
-| ![Duplicates on desktop](docs/screenshots/desktop-duplicates.jpg) | ![Adjust Date & Time on iPhone](docs/screenshots/mobile-date.jpg) |
-| ![Search on desktop](docs/screenshots/desktop-search.jpg) | ![The info sheet, swiped up on iPhone](docs/screenshots/mobile-info.jpg) |
-|  | ![Folders on iPhone](docs/screenshots/mobile-folder.jpg) |
+| ![Adjust Date & Time for a selection on desktop](docs/screenshots/desktop-date.jpg) | ![Adjust Date & Time on iPhone](docs/screenshots/mobile-date.jpg) |
+| ![Search on desktop: matching places, albums and folders while typing](docs/screenshots/desktop-search.jpg) | ![The info sheet, swiped up on iPhone](docs/screenshots/mobile-info.jpg) |
+| ![Duplicates on desktop](docs/screenshots/desktop-duplicates.jpg) | ![Folders on iPhone](docs/screenshots/mobile-folder.jpg) |
 | ![People on desktop](docs/screenshots/desktop-people.jpg) | ![People on iPhone](docs/screenshots/mobile-people.jpg) |
 | ![The people in a photo, in the info panel](docs/screenshots/desktop-viewer-people.jpg) | ![Places by country and city on iPhone](docs/screenshots/mobile-places-list.jpg) |
 | ![Photos on a map on desktop](docs/screenshots/desktop-places.jpg) | ![Photos on a map on iPhone](docs/screenshots/mobile-places.jpg) |

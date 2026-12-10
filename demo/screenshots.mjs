@@ -23,7 +23,9 @@ const iPhone = {
 async function openEditor(p, album, index) {
 	await p.goto(`${BASE}/albums/${album}`);
 	await settle(p);
-	await p.locator('.thumb').nth(index).click();
+	// desktop: a click selects, a double-click opens (a tap opens on the phone)
+	if (p.viewportSize().width > 800) await p.locator('.thumb').nth(index).dblclick();
+	else await p.locator('.thumb').nth(index).click();
 	await settle(p, 2000);
 	await p.getByRole('button', { name: 'Edit', exact: true }).click();
 	await p.getByRole('dialog', { name: 'Edit photo' }).waitFor();
@@ -42,9 +44,9 @@ if (want('desktop-library')) {
 if (want('desktop-viewer')) {
 	await d.goto(BASE + '/albums/2');
 	await settle(d);
-	await d.locator('.thumb').nth(9).click();
+	await d.locator('.thumb').nth(9).dblclick();
 	await settle(d, 2500);
-	await d.getByRole('button', { name: 'Info' }).click();
+	await d.getByRole('button', { name: 'Info' }).first().click();
 	await settle(d, 1000);
 	await shot(d, 'desktop-viewer');
 }
@@ -62,9 +64,22 @@ if (want('desktop-albums')) {
 if (want('desktop-search')) {
 	await d.goto(BASE + '/search');
 	await settle(d);
-	await d.locator('input[type=search]').fill('coast');
+	// typing lists matching places, albums and folders above the photos
+	await d.locator('input[type=search]').pressSequentially('co', { delay: 80 });
 	await settle(d, 2500);
 	await shot(d, 'desktop-search');
+}
+if (want('desktop-date')) {
+	// Adjust Date & Time for a selection
+	await d.goto(BASE + '/albums/3');
+	await settle(d);
+	await d.locator('.thumb').nth(0).click();
+	for (const i of [3, 5]) await d.locator('.thumb').nth(i).click({ modifiers: ['ControlOrMeta'] });
+	await settle(d, 500);
+	await d.getByRole('button', { name: 'Adjust date and time' }).click();
+	await settle(d, 600);
+	await shot(d, 'desktop-date');
+	await d.keyboard.press('Escape');
 }
 if (want('desktop-folders')) {
 	await d.goto(BASE + '/folders/');
@@ -89,18 +104,18 @@ if (want('desktop-people')) {
 if (want('desktop-person')) {
 	await d.goto(BASE + '/people');
 	await settle(d);
-	await d.locator('a.person').first().click();
+	await d.locator('.person a.avatar').first().click();
 	await settle(d, 2500);
 	await shot(d, 'desktop-person');
 }
 if (want('desktop-viewer-people')) {
 	await d.goto(BASE + '/people');
 	await settle(d);
-	await d.locator('a.person').first().click();
+	await d.locator('.person a.avatar').first().click();
 	await settle(d);
-	await d.locator('.thumb').first().click();
+	await d.locator('.thumb').first().dblclick();
 	await settle(d, 2000);
-	await d.getByRole('button', { name: 'Info' }).click();
+	await d.getByRole('button', { name: 'Info' }).first().click();
 	await settle(d, 2000);
 	await shot(d, 'desktop-viewer-people');
 }
@@ -126,7 +141,7 @@ if (want('desktop-filter')) {
 if (want('desktop-trim')) {
 	await d.goto(BASE + '/videos');
 	await settle(d);
-	await d.locator('.thumb').first().click();
+	await d.locator('.thumb').first().dblclick();
 	await settle(d, 2500);
 	await d.getByRole('button', { name: 'Trim' }).click();
 	await settle(d, 2500);
