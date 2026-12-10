@@ -103,7 +103,7 @@
 		left: 50%;
 		top: 50%;
 		transform: translate(-50%, -50%);
-		width: min(640px, calc(100vw - 32px));
+		width: min(760px, calc(100vw - 32px));
 		max-height: 85dvh;
 		display: flex;
 		flex-direction: column;
@@ -142,13 +142,14 @@
 	}
 	dl {
 		display: grid;
-		grid-template-columns: auto 1fr;
+		/* keys never take more than 45 %: long alternatives wrap below each other instead of squeezing
+		   the description into a column a few words wide */
+		grid-template-columns: fit-content(45%) 1fr;
 		gap: 5px 12px;
 		margin: 0;
 		align-items: baseline;
 	}
 	dt {
-		white-space: nowrap;
 		text-align: right;
 	}
 	dd {
@@ -165,6 +166,7 @@
 		font: inherit;
 		font-size: 12px;
 		text-align: center;
+		white-space: nowrap;
 	}
 	.or {
 		margin: 0 3px;
