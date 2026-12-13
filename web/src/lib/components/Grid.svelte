@@ -5,7 +5,7 @@
 
 <script lang="ts">
 	// Virtualised photo grid using window scrolling. Pinch (touch/trackpad) and ctrl+wheel change density.
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { dialogOpen, forField } from '#lib/keys.ts';
 	import { layoutGrid, visibleRange, columnsFor, idAt, neighbour, type GridLayout, type Section } from '#lib/gridLayout.ts';
 	import Thumb from './Thumb.svelte';
@@ -168,6 +168,7 @@
 			lastY = y;
 			lastT = t;
 			scrollTop = y;
+			saveAnchor();
 			// a few frames' average, so one uneven frame doesn't flip it
 			smooth = smooth * 0.6 + speed * 0.4;
 			if (smooth > FAST) flinging = true;
@@ -243,6 +244,7 @@
 			window.removeEventListener('scroll', onScroll);
 			cancelAnimationFrame(raf);
 			clearTimeout(settleTimer);
+			clearTimeout(holdTimer);
 			window.removeEventListener('resize', measure);
 			window.removeEventListener('wheel', onWheel);
 			document.removeEventListener('gesturestart', onGestureStart);
@@ -354,6 +356,63 @@
 	$effect(() => {
 		gridZoom.level = Math.max(0, density);
 	});
+
+	// A new width (the phone turned, the window or sidebar resized) re-flows every row, so the same
+	// scroll offset lands months away: keep the top-left photo on screen where it was instead. The
+	// anchor is the photo and its row's distance from the viewport top, saved as the grid scrolls;
+	// for a moment after a re-flow the browser's own scroll clamping must not overwrite it.
+	let anchor: { id: string; offset: number } | null = null;
+	let holdAnchor = false;
+	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	let laidOutWidth = 0;
+
+	function saveAnchor() {
+		if (holdAnchor || width <= 0) return;
+		const top = window.scrollY - containerTop + TOP_BAR;
+		const [first] = visibleRange(layout.blocks, top, 1, 0);
+		for (let i = first; i < layout.blocks.length; i++) {
+			const b = layout.blocks[i];
+			if (b.kind === 'row' && b.y + b.h > top) {
+				anchor = { id: b.items[0], offset: containerTop + b.y - window.scrollY };
+				return;
+			}
+		}
+		anchor = null;
+	}
+
+	function restoreAnchor() {
+		if (!anchor) return;
+		const pos = layout.indexOf.get(anchor.id);
+		if (!pos) return;
+		window.scrollTo(0, Math.max(0, containerTop + layout.blocks[pos.block].y - anchor.offset));
+		scrollTop = window.scrollY;
+	}
+
+	$effect(() => {
+		const w = width;
+		if (w <= 0) return;
+		const prev = laidOutWidth;
+		laidOutWidth = w;
+		if (!prev || prev === w || !anchor) return;
+		// runs after the DOM has the new height
+		untrack(reflowed);
+	});
+
+	function reflowed() {
+		holdAnchor = true;
+		measure();
+		restoreAnchor();
+		// the rotation settles over a few frames (toolbars, safe areas): put it back once more
+		requestAnimationFrame(() => requestAnimationFrame(() => {
+			measure();
+			restoreAnchor();
+		}));
+		clearTimeout(holdTimer);
+		holdTimer = setTimeout(() => {
+			holdAnchor = false;
+			saveAnchor();
+		}, 500);
+	}
 
 	// Photos-style: open scrolled to the newest photos at the bottom.
 	let scrolledToEnd = false;
