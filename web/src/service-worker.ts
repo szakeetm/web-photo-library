@@ -52,8 +52,18 @@ db()
 	.then((v) => (localMode = v === true))
 	.catch(() => {});
 
+/** Puts back any app shell file that is missing from the cache (storage cleared under pressure, an
+ *  interrupted write), so the next launch without a network still opens. */
+async function ensureShell() {
+	const cache = await caches.open(SHELL);
+	const have = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+	const missing = SHELL_FILES.filter((f) => !have.has(f));
+	if (missing.length) await cache.addAll(missing);
+}
+
 sw.addEventListener('message', (event) => {
 	if (event.data === 'skipWaiting') sw.skipWaiting();
+	else if (event.data === 'ensureShell') event.waitUntil(ensureShell().catch(() => {}));
 	else if (event.data?.type === 'localMode') localMode = event.data.on === true;
 });
 
@@ -108,12 +118,25 @@ async function image(request: Request, event: FetchEvent): Promise<Response> {
 	}
 }
 
+/** Shown instead of the browser's error page when the app can't be opened at all. */
+const OFFLINE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photos</title><style>body{font:17px -apple-system,system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;padding:0 24px;text-align:center;color:#6e6e73}
+@media(prefers-color-scheme:dark){body{background:#000;color:#98989d}}button{font:inherit;margin-top:16px;padding:8px 20px;border-radius:999px;border:0;background:#0071e3;color:#fff}</style>
+<div><p>Photos isn't stored on this device right now, so it needs the server once to open.</p><p>Connect and try again.</p><button onclick="location.reload()">Try again</button></div>`;
+
 /** Pages: the cached shell at once (the app opens without waiting for the server; a new build is
- *  noticed by the app's sync check and installed by "Update now"), the network only when none is cached. */
+ *  noticed by the app's sync check and installed by "Update now"). If the stored copy is gone (iOS
+ *  can clear it), the network, which also stores it again; failing that, a page that says so. */
 async function navigate(request: Request): Promise<Response> {
 	const cached = await (await caches.open(SHELL)).match('/');
 	if (cached) return cached;
-	return fetch(request);
+	try {
+		const res = await fetch(request);
+		ensureShell().catch(() => {});
+		return res;
+	} catch {
+		return new Response(OFFLINE_PAGE, { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } });
+	}
 }
 
 /** A file of the app shell (scripts, styles, icons): the cached copy, else the network. */

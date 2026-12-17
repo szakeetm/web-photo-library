@@ -5,6 +5,11 @@ export async function registerServiceWorker() {
 	if (!('serviceWorker' in navigator) || import.meta.env.DEV) return;
 	try {
 		registration = await navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' });
+		// Best-effort storage can be cleared by iOS when space runs low, app shell included; a Home
+		// Screen app is normally granted persistent storage.
+		navigator.storage?.persist?.().catch(() => {});
+		// Refill any app file that went missing, so the next launch without a network still opens.
+		if (navigator.onLine) (await navigator.serviceWorker.ready).active?.postMessage('ensureShell');
 	} catch {
 		/* not supported here (e.g. private window): online only */
 	}
