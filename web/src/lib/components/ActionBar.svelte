@@ -78,8 +78,8 @@
 	}
 
 	function rotate(clockwise: boolean) {
-		if (!mayChange(ids) || !okForMany(clockwise ? 'Rotate right' : 'Rotate left')) return;
-		run(() => rotatePhotos(ids, clockwise));
+		if (!mayChange(ids, true) || !okForMany(clockwise ? 'Rotate right' : 'Rotate left')) return;
+		run(() => rotatePhotos(ids, clockwise), true);
 	}
 
 	/** `offline`: a change that also works offline (it waits until the server is back). */
@@ -228,9 +228,9 @@
 		{/if}
 		<button class="icon-btn" disabled={!selection.count || busy} title="Add to album" aria-label="Add to album"
 			onclick={() => (picking = true)}><Icon name="albumAdd" /></button>
-		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Rotate left (L)" aria-label="Rotate left"
+		<button class="icon-btn" disabled={!selection.count || busy} title="Rotate left (L)" aria-label="Rotate left"
 			onclick={() => rotate(false)}><Icon name="rotate" /></button>
-		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Rotate right (R)" aria-label="Rotate right"
+		<button class="icon-btn" disabled={!selection.count || busy} title="Rotate right (R)" aria-label="Rotate right"
 			onclick={() => rotate(true)}><span class="mirror"><Icon name="rotate" /></span></button>
 		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Adjust date & time"
 			aria-label="Adjust date and time" onclick={() => (dating = true)}><Icon name="clock" /></button>

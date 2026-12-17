@@ -1,5 +1,5 @@
-// Changes made while the server can't be reached (favourite, archive, Live on/off, delete, album
-// photos, album rename and delete). They are kept on the device (IndexedDB), shown on top of the
+// Changes made while the server can't be reached (favourite, archive, Live on/off, delete, rotate,
+// album photos, album rename and delete). They are kept on the device (IndexedDB), shown on top of the
 // device copy of the library every time it loads, and sent in the order they were made once the
 // server is back (before the next sync asks for its changes). Setting a value twice keeps only the
 // last one. A change the server refuses (an album deleted on another device) is dropped and said so.
@@ -8,6 +8,8 @@ import type { CatalogAlbum, CatalogAsset } from './api';
 export type Op =
 	| { kind: 'fav' | 'arc' | 'still'; ids: string[]; value: boolean }
 	| { kind: 'delete'; ids: string[] }
+	/** quarter turns of one photo, clockwise + (shown turned on screen until sent) */
+	| { kind: 'rotate'; ids: [string]; turns: number }
 	| { kind: 'albumAdd' | 'albumRemove'; albumId: number; ids: string[] }
 	| { kind: 'albumRename'; albumId: number; title: string }
 	| { kind: 'albumDelete'; albumId: number };
@@ -23,6 +25,16 @@ export const opIds = (op: Op): string[] => ('ids' in op ? op.ids : []);
 /** `list` with `op` added: earlier waiting changes it makes pointless are trimmed (`busy`: the entry
  *  being sent, left alone). */
 export function coalesce(list: Entry[], op: Op, n: number, busy?: number): Entry[] {
+	// one waiting rotation per photo, where it was first given: the turns add up (a full turn is none)
+	if (op.kind === 'rotate') {
+		const id = op.ids[0];
+		const i = list.findIndex((e) => e.kind === 'rotate' && e.ids[0] === id && e.n !== busy);
+		if (i >= 0) {
+			const e = list[i] as Entry & { kind: 'rotate' };
+			const turns = e.turns + op.turns;
+			return turns % 4 === 0 ? list.filter((_, j) => j !== i) : list.map((x, j) => (j === i ? { ...e, turns } : x));
+		}
+	}
 	const out: Entry[] = [];
 	const ids = new Set(opIds(op));
 	for (const e of list) {

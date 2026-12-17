@@ -106,3 +106,26 @@ describe('sending', () => {
 		expect(outbox.count).toBe(0);
 	});
 });
+
+describe('waiting rotations', () => {
+	it('add up in place, and a full turn leaves nothing', () => {
+		const list = build([
+			{ kind: 'rotate', ids: ['a'], turns: 1 },
+			{ kind: 'fav', ids: ['b'], value: true },
+			{ kind: 'rotate', ids: ['a'], turns: 1 }
+		]);
+		expect(list.map((e) => e.kind)).toEqual(['rotate', 'fav']);
+		expect(list[0]).toMatchObject({ turns: 2 });
+		const none = build([
+			{ kind: 'rotate', ids: ['a'], turns: 1 },
+			{ kind: 'rotate', ids: ['a'], turns: -1 }
+		]);
+		expect(none).toEqual([]);
+	});
+
+	it('the one being sent is not changed: a new turn waits after it', () => {
+		const first = coalesce([], { kind: 'rotate', ids: ['a'], turns: 1 }, 1);
+		const list = coalesce(first, { kind: 'rotate', ids: ['a'], turns: 1 }, 2, 1);
+		expect(list.map((e) => (e as { turns: number }).turns)).toEqual([1, 1]);
+	});
+});

@@ -366,7 +366,7 @@
 	<main>
 		{#if !net.online}
 			<div class="banner offline" role="status">
-				Offline — showing what's saved on this device. Favourites, archiving, deleting and album changes are kept and sent
+				Offline — showing what's saved on this device. Favourites, archiving, rotating, deleting and album changes are kept and sent
 				when the server is back{outbox.count ? ` (${outbox.count} waiting)` : ''}; editing waits for it.
 			</div>
 		{:else if app.error}

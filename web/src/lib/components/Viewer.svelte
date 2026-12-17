@@ -191,7 +191,7 @@
 	/** One click instead of edit → rotate → done: the current edit turns with the photo. A video's
 	 *  rotation is kept on the server and applied when playing and exporting. */
 	function rotate(clockwise: boolean) {
-		if (!asset || trimming || !mayChange([asset.id])) return;
+		if (!asset || trimming || !mayChange([asset.id], true)) return;
 		resetZoom();
 		rotatePhotos([asset.id], clockwise, {
 			preview: true,
@@ -821,15 +821,15 @@
 		>
 		<button class="icon-btn" class:on={asset?.arc} onclick={toggleArchive} title={asset?.arc ? 'Unarchive (A)' : 'Archive (A)'}
 			aria-label={asset?.arc ? 'Unarchive' : 'Archive'} aria-pressed={asset?.arc ?? false}><Icon name="archive" /></button>
+		{#if net.online && isVideo && !asset?.live}
+			<button class="icon-btn" class:on={trimming} onclick={() => (trimming ? (trimming = false) : openTrim())} title="Trim"
+				aria-label="Trim"><Icon name="trim" /></button>
+		{/if}
+		<button class="icon-btn rot" class:busy={changing} onclick={() => rotate(false)} disabled={trimming} title="Rotate left (L)"
+			aria-label="Rotate left"><Icon name="rotate" /></button>
+		<button class="icon-btn rot right" class:busy={changing} onclick={() => rotate(true)} disabled={trimming} title="Rotate right (R)"
+			aria-label="Rotate right"><span class="mirror"><Icon name="rotate" /></span></button>
 		{#if net.online}
-			{#if isVideo && !asset?.live}
-				<button class="icon-btn" class:on={trimming} onclick={() => (trimming ? (trimming = false) : openTrim())} title="Trim"
-					aria-label="Trim"><Icon name="trim" /></button>
-			{/if}
-			<button class="icon-btn rot" class:busy={changing} onclick={() => rotate(false)} disabled={trimming} title="Rotate left (L)"
-				aria-label="Rotate left"><Icon name="rotate" /></button>
-			<button class="icon-btn rot right" class:busy={changing} onclick={() => rotate(true)} disabled={trimming} title="Rotate right (R)"
-				aria-label="Rotate right"><span class="mirror"><Icon name="rotate" /></span></button>
 			{#if !isVideo}
 				<button class="icon-btn" onclick={openEditor} disabled={!canEdit}
 					title={canEdit ? 'Edit (E)' : "Editing needs WebGPU, which this browser doesn't offer"}

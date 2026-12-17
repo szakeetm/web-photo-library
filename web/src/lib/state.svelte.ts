@@ -317,6 +317,8 @@ async function loadOutbox() {
 		get: async () => (await (await db()).get('meta', OUTBOX_KEY)) as Entry[] | undefined,
 		put: async (list) => void (await (await db()).put('meta', list, OUTBOX_KEY))
 	});
+	// rotations made offline in an earlier session: shown turned until they are sent
+	for (const e of outbox.entries) if (e.kind === 'rotate') addTurn(e.ids[0], e.turns);
 }
 
 /** The server wasn't reached (or didn't answer): the change can wait and be sent again. */
@@ -348,6 +350,13 @@ function sendOp(op: Op): Promise<unknown> {
 			return api.updateAlbum(op.albumId, { title: op.title });
 		case 'albumDelete':
 			return api.deleteAlbum(op.albumId);
+		case 'rotate': {
+			const [id] = op.ids;
+			return queued([id], async () => {
+				const { asset } = await turnPhotoBy(id, op.turns);
+				await swapTurned(id, asset, op.turns, true);
+			});
+		}
 	}
 }
 
@@ -358,7 +367,10 @@ async function flushOutbox() {
 	await outbox.flush(
 		async (op) => void (await sendOp(op)),
 		isLost,
-		() => dropped++
+		(op) => {
+			dropped++;
+			if (op.kind === 'rotate') addTurn(op.ids[0], -op.turns); // back as the server has it
+		}
 	);
 	if (dropped) {
 		hint.show(`${dropped === 1 ? 'A change' : `${dropped} changes`} made offline couldn't be saved (changed on another device meanwhile?).`, 6000);
@@ -473,11 +485,38 @@ function preload(url: string) {
  * `preview`: also load the viewer's rendition before showing the saved one; `beforeSwap` runs just
  * before a photo's new rendition replaces the turned picture. */
 async function turnPhoto(id: string, clockwise: boolean) {
-	if (app.byId.get(id)?.dur != null) return api.rotateVideo(id, clockwise);
+	return turnPhotoBy(id, clockwise ? 1 : -1);
+}
+
+/** Turns a photo by `turns` quarter turns (clockwise +) in one saved edit (a video: one call each). */
+async function turnPhotoBy(id: string, turns: number): Promise<{ asset: CatalogAsset }> {
+	const n = ((turns % 4) + 4) % 4;
+	const steps = n === 3 ? [false] : Array.from({ length: n }, () => true);
+	if (app.byId.get(id)?.dur != null) {
+		let last: { asset: CatalogAsset } | undefined;
+		for (const cw of steps) last = await api.rotateVideo(id, cw);
+		return last ?? { asset: app.byId.get(id)! };
+	}
 	const h = await api.edits(id);
-	const current = h.versions.find((v) => v.version === h.current)?.recipe ?? emptyRecipe();
-	const turned = normalize(clockwise ? rotateClockwise(current) : rotateCounterClockwise(current));
+	let turned = h.versions.find((v) => v.version === h.current)?.recipe ?? emptyRecipe();
+	for (const cw of steps) turned = cw ? rotateClockwise(turned) : rotateCounterClockwise(turned);
+	turned = normalize(turned);
 	return isIdentity(turned) ? api.revertEdit(id) : api.saveEdit(id, turned);
+}
+
+/** Puts a turned photo's new rendition in place of the picture turned on screen: loaded first, then
+ *  swapped in together with dropping its `turns` (an old thumbnail stays on top for a moment). */
+async function swapTurned(id: string, asset: CatalogAsset, turns: number, preview: boolean, beforeSwap?: (id: string) => void) {
+	await Promise.all([preload(thumbUrl(asset.id, asset.ev, app.fmt)), preview ? preload(previewUrl(asset.id, asset.ev, app.fmt)) : null]);
+	beforeSwap?.(id);
+	const old = app.byId.get(id);
+	if (old) {
+		const g = { src: thumbUrl(old.id, old.ev, app.fmt), turn: pendingTurns.get(id) ?? 0 };
+		thumbGhosts.set(id, g);
+		setTimeout(() => thumbGhosts.get(id) === g && thumbGhosts.delete(id), 4000); // never stuck
+	}
+	app.patchAsset(asset);
+	addTurn(id, -turns);
 }
 
 export async function rotatePhotos(
@@ -489,24 +528,19 @@ export async function rotatePhotos(
 	const d = clockwise ? 1 : -1;
 	for (const id of photos) addTurn(id, d);
 	let failed: unknown = null;
-	const one = (id: string) => {
+	const one = async (id: string) => {
+		// offline (or earlier offline changes still waiting): the turn stays on screen until it's sent
+		const op: Op = { kind: 'rotate', ids: [id], turns: d };
+		if (!net.online || outbox.count) {
+			await outbox.add(op);
+			return;
+		}
 		const next = queued([id], async () => {
 				const { asset } = await turnPhoto(id, clockwise);
 				// swap in the new rendition only once it is loaded, together with dropping this turn
-				await Promise.all([
-					preload(thumbUrl(asset.id, asset.ev, app.fmt)),
-					preview ? preload(previewUrl(asset.id, asset.ev, app.fmt)) : null
-				]);
-				beforeSwap?.(id);
-				const old = app.byId.get(id);
-				if (old) {
-					const g = { src: thumbUrl(old.id, old.ev, app.fmt), turn: pendingTurns.get(id) ?? 0 };
-					thumbGhosts.set(id, g);
-					setTimeout(() => thumbGhosts.get(id) === g && thumbGhosts.delete(id), 4000); // never stuck
-				}
-				app.patchAsset(asset);
-				addTurn(id, -d);
-			}).catch((e) => {
+				await swapTurned(id, asset, d, preview, beforeSwap);
+			}).catch(async (e) => {
+				if (isLost(e)) return void (await outbox.add(op));
 				addTurn(id, -d);
 				throw e;
 			});
@@ -516,7 +550,7 @@ export async function rotatePhotos(
 	await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
 		while (queue.length) await one(queue.shift()!);
 	}));
-	app.reload(); // persist to the device copy
+	app.reload(); // persist to the device copy (and send what waits, when online)
 	if (failed) throw failed;
 	return photos.length;
 }
