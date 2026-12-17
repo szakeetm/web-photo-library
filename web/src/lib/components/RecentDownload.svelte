@@ -40,8 +40,7 @@
 		</div>
 		{#if rec}
 			<div class="muted small">
-				{inWindow.length.toLocaleString()} photos{#if videos && videoCount} including {videoCount.toLocaleString()} videos{/if}
-				· {pinStatus(rec, net.online)}
+				{inWindow.length.toLocaleString()} photos{videos && videoCount ? `, ${videoCount.toLocaleString()} of them videos` : ''} · {pinStatus(rec, net.online)}
 			</div>
 		{/if}
 	</div>

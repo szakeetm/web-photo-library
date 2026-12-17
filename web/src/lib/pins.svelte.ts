@@ -307,11 +307,13 @@ class Pins {
 			await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 			const current = this.records[album.id];
 			if (!current) continue; // removed meanwhile
-			if (!failed && !pending) this.verified.set(album.id, urls);
+			// recent photos changed meanwhile (another window, videos on): the next pass does the rest
+			const changed = JSON.stringify(current.recent) !== JSON.stringify(rec.recent);
+			if (!failed && !pending && !changed) this.verified.set(album.id, urls);
 			await this.save({
 				...current,
 				title: album.title,
-				state: failed || pending ? 'downloading' : 'done',
+				state: failed || pending || changed ? 'downloading' : 'done',
 				total: urls.length,
 				done,
 				bytes,
