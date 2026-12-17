@@ -139,12 +139,13 @@
 		return teardown;
 	});
 
-	// Offline before a source was found: say so; back online: try again. A playing video keeps playing.
+	// Offline while the server prepares the video: say so; back online: try again. A playing video keeps
+	// playing, and a probe finds out itself (it first looks for a copy downloaded to this device).
 	$effect(() => {
 		if (!active) return;
 		const online = net.online;
 		untrack(() => {
-			if (!online && phase !== 'ready' && phase !== 'offline') {
+			if (!online && phase === 'preparing') {
 				gen++;
 				phase = 'offline';
 			} else if (online && phase === 'offline') probe();
