@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { outbox } from '#lib/outbox.svelte.ts';
 	import { focusTrap } from '#lib/focusTrap.ts';
 	import '../app.css';
 	import { onMount } from 'svelte';
@@ -365,7 +366,8 @@
 	<main>
 		{#if !net.online}
 			<div class="banner offline" role="status">
-				Offline — showing what's saved on this device. Editing, favourites and albums are paused.
+				Offline — showing what's saved on this device. Favourites, archiving, deleting and album changes are kept and sent
+				when the server is back{outbox.count ? ` (${outbox.count} waiting)` : ''}; editing waits for it.
 			</div>
 		{:else if app.error}
 			<div class="banner">Can't reach the server: {app.error}</div>

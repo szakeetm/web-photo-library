@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import { sources } from '#lib/sources.ts';
 	import { api, faceThumbUrl, thumbUrl, type CatalogAlbum, type DuplicateGroup, type RootName } from '#lib/api.ts';
-	import { app, createAlbum } from '#lib/state.svelte.ts';
+	import { app, createAlbum, deleteAlbums } from '#lib/state.svelte.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import MultiExportSheet from '#lib/components/MultiExportSheet.svelte';
 	import TitleBar from '#lib/components/TitleBar.svelte';
@@ -80,13 +80,12 @@
 		if (!confirm(`Delete ${what}?\nThe photos themselves are not deleted.`)) return;
 		deletingAlbums = true;
 		try {
-			for (const i of ids) await api.deleteAlbum(i);
+			await deleteAlbums(ids);
 		} catch (e) {
 			alert((e as Error).message);
 		} finally {
 			deletingAlbums = false;
 			stopPicking();
-			await app.reload();
 		}
 	}
 
@@ -153,12 +152,12 @@
 
 <TitleBar title="Collections" subtitle={selecting && desktop ? `${picking.size} ${picking.size === 1 ? 'album' : 'albums'} selected` : undefined}>
 	{#snippet actions()}
-		{#if albums.length && (net.online || Object.keys(pins.records).length) && (desktop || !selecting)}
+		{#if albums.length && (desktop || !selecting)}
 			<button class="btn" onclick={() => (selecting ? stopPicking() : (selecting = true))}>{selecting ? 'Cancel' : 'Select'}</button>
 		{/if}
 		{#if selecting}
 			{#if desktop}
-				<button class="btn danger" disabled={!picking.size || deletingAlbums || !net.online} onclick={deletePicked}
+				<button class="btn danger" disabled={!picking.size || deletingAlbums} onclick={deletePicked}
 					>{deletingAlbums ? 'Deleting…' : 'Delete'}</button
 				>
 				<button class="btn" disabled={!picking.size || deletingAlbums || (!allPinned && !net.online)} onclick={downloadPicked}
@@ -183,7 +182,7 @@
 				onclick={downloadPicked}><span class:pinned={allPinned}><Icon name="device" /></span></button>
 			<button class="icon-btn" disabled={!picking.size || deletingAlbums || !net.online} title="Export" aria-label="Export"
 				onclick={() => (exportingAlbums = true)}><Icon name="share" /></button>
-			<button class="icon-btn danger" disabled={!picking.size || deletingAlbums || !net.online} title="Delete albums"
+			<button class="icon-btn danger" disabled={!picking.size || deletingAlbums} title="Delete albums"
 				aria-label="Delete albums" onclick={deletePicked}><Icon name="trash" /></button>
 		</div>
 	</div>

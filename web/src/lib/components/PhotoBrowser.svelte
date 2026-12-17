@@ -177,7 +177,7 @@
 					>{stillBatch.busy.still ? 'Keeping as still' : 'Making Live again'}… {stillBatch.busy.done.toLocaleString()} of {stillBatch.busy.total.toLocaleString()}</span
 				>
 			{:else}
-				<button class="batchbtn" disabled={!net.online} onclick={() => stillBatch.run([...ids], batch)}
+				<button class="batchbtn" onclick={() => stillBatch.run([...ids], batch)}
 					>{batch ? `Keep all ${ids.length.toLocaleString()} as still…` : `Make all ${ids.length.toLocaleString()} Live again…`}</button
 				>
 			{/if}

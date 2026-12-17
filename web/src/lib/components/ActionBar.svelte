@@ -44,13 +44,13 @@
 	function keepStill() {
 		const next = stillNext;
 		const n = next ? liveCount : stillCount;
-		if (!mayChange(ids) || !okForMany(next ? 'Keep as still' : 'Make Live again')) return;
+		if (!mayChange(ids, true) || !okForMany(next ? 'Keep as still' : 'Make Live again')) return;
 		const chosen = [...ids];
 		run(async () => {
 			await setStill(chosen, next);
 			const what = n === 1 ? 'Live Photo' : `${n.toLocaleString()} Live Photos`;
 			hint.show(next ? `Kept ${what} as still: exports leave the movie out. The original files are unchanged.` : `Made ${what} Live again.`);
-		});
+		}, true);
 	}
 
 	function archive() {
@@ -62,7 +62,7 @@
 			const n = chosen.length === 1 ? 'photo' : `${chosen.length.toLocaleString()} photos`;
 			hint.show(next ? `Archived ${n}: out of the Library, still in albums, search and Collections → Archive.` : `Unarchived ${n}: back in the Library.`);
 			selection.clear();
-		});
+		}, true);
 	}
 
 	/** Above this many photos, a batch action that changes them asks first (a select all, then rotate or
@@ -82,8 +82,9 @@
 		run(() => rotatePhotos(ids, clockwise));
 	}
 
-	async function run(work: () => Promise<unknown>) {
-		if (busy || !mayChange(ids)) return;
+	/** `offline`: a change that also works offline (it waits until the server is back). */
+	async function run(work: () => Promise<unknown>, offline = false) {
+		if (busy || !mayChange(ids, offline)) return;
 		busy = true;
 		try {
 			await work();
@@ -152,13 +153,13 @@
 	}
 
 	function remove(immediate = false) {
-		if (!mayChange(ids) || !okForMany('Delete')) return;
+		if (!mayChange(ids, true) || !okForMany('Delete')) return;
 		const chosen = [...ids];
 		const q = deleteQuestion(chosen, (i) => app.isUpload(i));
 		run(async () => {
 			const done = await deleteFlow.remove(chosen, q.title, q.message, undefined, immediate);
 			if (done) selection.clear();
-		});
+		}, true);
 	}
 
 	function restore() {
@@ -213,19 +214,19 @@
 			title={allTrashUploads || !selection.count ? 'Delete permanently' : 'Only uploads can be deleted permanently; other photos can only be restored'}
 			aria-label="Delete permanently" onclick={removeForever}><Icon name="trash" /></button>
 		{:else}
-		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title={favNext ? 'Favourite' : 'Unfavourite'}
+		<button class="icon-btn" disabled={!selection.count || busy} title={favNext ? 'Favourite' : 'Unfavourite'}
 			aria-label={favNext ? 'Favourite' : 'Unfavourite'}
-			onclick={() => okForMany(favNext ? 'Favourite' : 'Unfavourite') && run(() => setFavorite(ids, favNext))}>
+			onclick={() => okForMany(favNext ? 'Favourite' : 'Unfavourite') && run(() => setFavorite(ids, favNext), true)}>
 			<span class="heart" class:filled={!favNext}><Icon name="heart" /></span>
 		</button>
-		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title={arcNext ? 'Archive' : 'Unarchive'}
+		<button class="icon-btn" disabled={!selection.count || busy} title={arcNext ? 'Archive' : 'Unarchive'}
 			aria-label={arcNext ? 'Archive' : 'Unarchive'} onclick={archive}><span class:on={!arcNext}><Icon name="archive" /></span></button>
 		{#if liveCount || stillCount}
-			<button class="icon-btn" disabled={busy || !net.online} title={stillNext ? 'Keep as still (no Live Photo movie)' : 'Make Live again'}
+			<button class="icon-btn" disabled={busy} title={stillNext ? 'Keep as still (no Live Photo movie)' : 'Make Live again'}
 				aria-label={stillNext ? 'Keep as still' : 'Make Live again'} onclick={keepStill}><span class="still" class:on={!stillNext}
 					><Icon name="live" /></span></button>
 		{/if}
-		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Add to album" aria-label="Add to album"
+		<button class="icon-btn" disabled={!selection.count || busy} title="Add to album" aria-label="Add to album"
 			onclick={() => (picking = true)}><Icon name="albumAdd" /></button>
 		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Rotate left (L)" aria-label="Rotate left"
 			onclick={() => rotate(false)}><Icon name="rotate" /></button>
@@ -234,10 +235,10 @@
 		<button class="icon-btn" disabled={!selection.count || busy || !net.online} title="Adjust date & time"
 			aria-label="Adjust date and time" onclick={() => (dating = true)}><Icon name="clock" /></button>
 		{#if albumId != null}
-			<button class="icon-btn danger" disabled={!selection.count || busy || !net.online} title="Remove from album" aria-label="Remove from album"
-				onclick={() => okForMany('Remove from the album') && run(async () => { await removeFromAlbum(albumId, ids); selection.clear(); })}><Icon name="minus" /></button>
+			<button class="icon-btn danger" disabled={!selection.count || busy} title="Remove from album" aria-label="Remove from album"
+				onclick={() => okForMany('Remove from the album') && run(async () => { await removeFromAlbum(albumId, ids); selection.clear(); }, true)}><Icon name="minus" /></button>
 		{/if}
-		<button class="icon-btn danger" disabled={!selection.count || busy || !net.online} title="Delete" aria-label="Delete"
+		<button class="icon-btn danger" disabled={!selection.count || busy} title="Delete" aria-label="Delete"
 			onclick={() => remove()}><Icon name="trash" /></button>
 		<button class="icon-btn" disabled={!selection.count || !net.online} title="Export / download" aria-label="Export"
 			onclick={download}><Icon name="download" /></button>
@@ -259,7 +260,7 @@
 	<AlbumPicker
 		count={selection.count}
 		onCancel={() => (picking = false)}
-		onPick={(id) => okForMany('Add to the album', ALBUM_MANY) && run(async () => { picking = false; await addToAlbum(id, ids); selection.clear(); })}
+		onPick={(id) => okForMany('Add to the album', ALBUM_MANY) && run(async () => { picking = false; await addToAlbum(id, ids); selection.clear(); }, true)}
 		onCreate={(title) => okForMany(`Make the album “${title}” with`, ALBUM_MANY) && run(async () => { picking = false; await createAlbum(title, ids); selection.clear(); })}
 	/>
 {/if}

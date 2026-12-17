@@ -1,12 +1,14 @@
 import { version } from '$app/env';
 import { SvelteMap } from 'svelte/reactivity';
-import { api, thumbUrl, previewUrl, onServerApiVersion, CLIENT_API_VERSION, CATALOG_FORMAT, type CatalogAsset, type DateChange, type CatalogAlbum, type CatalogPerson, type CatalogPlace, type FolderNode, type ImageFmt, type ServerInfo, type TrashItem, type DownloadProgress } from './api';
+import { api, ApiError, thumbUrl, previewUrl, onServerApiVersion, CLIENT_API_VERSION, CATALOG_FORMAT, type CatalogAsset, type DateChange, type CatalogAlbum, type CatalogPerson, type CatalogPlace, type FolderNode, type ImageFmt, type ServerInfo, type TrashItem, type DownloadProgress } from './api';
 import { supportsHeic } from './heic';
 import { isFirefox } from './platform';
 import { sortByLocalTime } from './dates';
 import { buildIndex } from './assetIndex';
 import { net } from './net.svelte';
-import { queued } from './changeQueue.svelte';
+import { OfflineError, queued } from './changeQueue.svelte';
+import { outbox, applyToAlbums, applyToAssets, OUTBOX_KEY, type Entry, type Op } from './outbox.svelte';
+import { hint } from './hint.svelte';
 export { mayChange, isChanging, queued, changesSettled, reportError, pendingOps, OfflineError } from './changeQueue.svelte';
 import { loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
 import { db, type CatalogMeta } from './db';
@@ -100,6 +102,8 @@ class AppState {
 	}
 	private started = false;
 	private meta: CatalogMeta | null = null;
+	/** The albums as the server has them; `albums` shows them with the changes still waiting (outbox). */
+	private serverAlbums: CatalogAlbum[] = [];
 	private syncing: Promise<void> | null = null;
 	private again = false;
 	private announce = false;
@@ -134,14 +138,16 @@ class AppState {
 		// Show the device copy immediately (works offline), then bring it up to date.
 		const [heic, replica] = await Promise.all([
 			supportsHeic(),
-			loadReplica(CATALOG_FORMAT).catch(() => null) // no IndexedDB (private mode): online only
+			loadReplica(CATALOG_FORMAT).catch(() => null), // no IndexedDB (private mode): online only
+			loadOutbox()
 		]);
 		this.fmt = heic ? 'heic' : 'jpeg';
 		if (replica) {
 			this.meta = replica.meta;
-			this.assets = sortByLocalTime(replica.assets);
+			this.assets = withPending(sortByLocalTime(replica.assets));
 			this.folders = replica.folders;
-			this.albums = replica.albums;
+			this.serverAlbums = replica.albums;
+			this.albums = applyToAlbums(replica.albums, outbox.entries);
 			this.people = replica.people;
 			this.places = replica.places;
 			this.loaded = true;
@@ -190,6 +196,8 @@ class AppState {
 				this.updateRequired = true;
 				return;
 			}
+			// changes made offline go first, so the changes asked for next include them
+			if (outbox.count) await flushOutbox();
 			if (shown) this.sync = 'updating';
 			const delta = this.meta ? await api.changes(this.meta.seq, this.meta.catalogId, this.meta.hashes) : null;
 			if (delta && !delta.reset) {
@@ -210,8 +218,9 @@ class AppState {
 					}
 					if (delta.assets.length || delta.deleted.length) this.assets = withPending(sortByLocalTime(mergeAssets(this.assets, delta)));
 					if (delta.folders) this.folders = delta.folders;
-					const albums = mergeAlbums(this.albums, delta);
-					this.albums = albums;
+					const albums = mergeAlbums(this.serverAlbums, delta);
+					this.serverAlbums = albums;
+					this.albums = applyToAlbums(albums, outbox.entries);
 					if (delta.people) this.people = delta.people;
 					if (delta.places) this.places = delta.places;
 					this.meta = { format: delta.format, catalogId: delta.catalogId, seq: delta.seq, hashes: delta.hashes ?? this.meta!.hashes };
@@ -232,7 +241,8 @@ class AppState {
 				// downloaded over many seconds: changes made meanwhile and not yet saved stay shown
 				this.assets = withPending(sortByLocalTime(snap.assets));
 				this.folders = snap.folders;
-				this.albums = snap.albums;
+				this.serverAlbums = snap.albums;
+				this.albums = applyToAlbums(snap.albums, outbox.entries);
 				this.people = snap.people;
 				this.places = snap.places;
 				this.meta = { format: snap.format, catalogId: snap.catalogId, seq: snap.seq, hashes: snap.hashes };
@@ -247,6 +257,18 @@ class AppState {
 			if (shown) this.sync = null;
 			this.loaded = true;
 		}
+	}
+
+	/** Shows the albums again as the server has them plus the changes still waiting. */
+	showAlbums() {
+		this.albums = applyToAlbums(this.serverAlbums, outbox.entries);
+	}
+
+	/** After waiting changes were refused: the photos as the device copy has them plus those still waiting. */
+	async resetFromReplica() {
+		const replica = await loadReplica(CATALOG_FORMAT).catch(() => null);
+		if (replica) this.assets = withPending(sortByLocalTime(replica.assets));
+		this.showAlbums();
 	}
 
 	/** Replaces one asset in memory (e.g. right after an edit), ahead of the next sync. */
@@ -266,6 +288,7 @@ function patchAssets(ids: string[], patch: Partial<CatalogAsset>) {
 const pending = new Map<string, { patch: Partial<CatalogAsset> | null; token: symbol }>();
 
 function withPending(list: CatalogAsset[]): CatalogAsset[] {
+	list = applyToAssets(list, outbox.entries);
 	if (!pending.size) return list;
 	const out: CatalogAsset[] = [];
 	for (const a of list) {
@@ -287,12 +310,89 @@ async function whilePending<T>(ids: string[], patch: Partial<CatalogAsset> | nul
 	}
 }
 
-/** Favourite / unfavourite: shown at once, saved in turn. */
+// ---- Changes that also work offline (kept in the outbox until the server is back) ----------------
+
+async function loadOutbox() {
+	await outbox.load({
+		get: async () => (await (await db()).get('meta', OUTBOX_KEY)) as Entry[] | undefined,
+		put: async (list) => void (await (await db()).put('meta', list, OUTBOX_KEY))
+	});
+}
+
+/** The server wasn't reached (or didn't answer): the change can wait and be sent again. */
+export function isLost(e: unknown): boolean {
+	return (
+		e instanceof OfflineError ||
+		e instanceof TypeError ||
+		(e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'NetworkError')) ||
+		(e instanceof ApiError && e.status >= 502 && e.status <= 504)
+	);
+}
+
+/** Sends one waiting change (after earlier changes to the same photos). */
+function sendOp(op: Op): Promise<unknown> {
+	switch (op.kind) {
+		case 'fav':
+			return queued(op.ids, () => api.setFavorite(op.ids, op.value));
+		case 'arc':
+			return queued(op.ids, () => api.setArchived(op.ids, op.value));
+		case 'still':
+			return queued(op.ids, () => api.setStill(op.ids, op.value));
+		case 'delete':
+			return queued(op.ids, () => api.deletePhotos(op.ids));
+		case 'albumAdd':
+			return queued(op.ids, () => api.albumAssets(op.albumId, { add: op.ids }));
+		case 'albumRemove':
+			return queued(op.ids, () => api.albumAssets(op.albumId, { remove: op.ids }));
+		case 'albumRename':
+			return api.updateAlbum(op.albumId, { title: op.title });
+		case 'albumDelete':
+			return api.deleteAlbum(op.albumId);
+	}
+}
+
+/** Sends the changes made offline; one the server refuses is dropped (and said so), and the screen
+ *  goes back to what the server has for it. */
+async function flushOutbox() {
+	let dropped = 0;
+	await outbox.flush(
+		async (op) => void (await sendOp(op)),
+		isLost,
+		() => dropped++
+	);
+	if (dropped) {
+		hint.show(`${dropped === 1 ? 'A change' : `${dropped} changes`} made offline couldn't be saved (changed on another device meanwhile?).`, 6000);
+		await app.resetFromReplica();
+	}
+}
+
+/** Sends a change now; or keeps it for later when the server can't be reached, or when changes made
+ *  offline are still waiting (they go first). True when the server has it now. */
+async function deliver(op: Op, now: () => Promise<unknown>): Promise<boolean> {
+	if (!net.online || outbox.count) {
+		await outbox.add(op);
+		if (net.online) void app.reload();
+		return false;
+	}
+	try {
+		await now();
+		return true;
+	} catch (e) {
+		if (!isLost(e)) throw e;
+		await outbox.add(op);
+		return false;
+	}
+}
+
+/** Favourite / unfavourite: shown at once, saved in turn (later when offline). */
 export async function setFavorite(ids: string[], favorite: boolean) {
 	const was = new Map(ids.map((i) => [i, app.byId.get(i)?.fav ?? false]));
 	patchAssets(ids, { fav: favorite });
 	try {
-		await whilePending(ids, { fav: favorite }, () => queued(ids, () => api.setFavorite(ids, favorite)));
+		const now = await deliver({ kind: 'fav', ids, value: favorite }, () =>
+			whilePending(ids, { fav: favorite }, () => queued(ids, () => api.setFavorite(ids, favorite)))
+		);
+		if (!now) return;
 	} catch (e) {
 		// only these photos go back (other changes made meanwhile stay)
 		const byId = app.byId;
@@ -313,7 +413,10 @@ export async function setStill(ids: string[], still: boolean) {
 	const flags = (s: boolean) => ({ live: s ? undefined : true, st: s ? true : undefined });
 	patchAssets(chosen, flags(still));
 	try {
-		await whilePending(chosen, flags(still), () => queued(chosen, () => api.setStill(chosen, still)));
+		const now = await deliver({ kind: 'still', ids: chosen, value: still }, () =>
+			whilePending(chosen, flags(still), () => queued(chosen, () => api.setStill(chosen, still)))
+		);
+		if (!now) return;
 	} catch (e) {
 		const byId = app.byId;
 		patchAssets(chosen.filter((i) => !!byId.get(i)?.st === still), flags(!still));
@@ -327,7 +430,10 @@ export async function setArchived(ids: string[], archived: boolean) {
 	const was = new Map(ids.map((i) => [i, app.byId.get(i)?.arc ?? false]));
 	patchAssets(ids, { arc: archived || undefined });
 	try {
-		await whilePending(ids, { arc: archived || undefined }, () => queued(ids, () => api.setArchived(ids, archived)));
+		const now = await deliver({ kind: 'arc', ids, value: archived }, () =>
+			whilePending(ids, { arc: archived || undefined }, () => queued(ids, () => api.setArchived(ids, archived)))
+		);
+		if (!now) return;
 	} catch (e) {
 		const byId = app.byId;
 		for (const f of [true, false]) {
@@ -439,10 +545,15 @@ export async function deletePhotos(ids: string[]) {
 	app.assets = app.assets.filter((a) => !set.has(a.id));
 	try {
 		// a sync meanwhile (a rotation's own app.reload()) mustn't bring them back
-		await whilePending(ids, null, () => queued(ids, () => {
-			app.assets = app.assets.filter((a) => !set.has(a.id));
-			return api.deletePhotos(ids);
-		}));
+		const now = await deliver({ kind: 'delete', ids }, () =>
+			whilePending(ids, null, () =>
+				queued(ids, () => {
+					app.assets = app.assets.filter((a) => !set.has(a.id));
+					return api.deletePhotos(ids);
+				})
+			)
+		);
+		if (!now) return;
 	} catch (e) {
 		// only these photos come back (other changes made meanwhile stay)
 		const have = new Set(app.assets.map((a) => a.id));
@@ -453,6 +564,16 @@ export async function deletePhotos(ids: string[]) {
 }
 
 export async function restoreFromTrash(ids: string[]) {
+	// deleted offline and not sent yet: they just come back
+	const back = await outbox.undelete(ids);
+	if (back.length) {
+		const d = await db();
+		const found = (await Promise.all(back.map((i) => d.get('assets', i)))).filter((a): a is CatalogAsset => !!a);
+		const have = new Set(app.assets.map((a) => a.id));
+		app.assets = sortByLocalTime([...app.assets, ...applyToAssets(found.filter((a) => !have.has(a.id)), outbox.entries)]);
+		ids = ids.filter((i) => !back.includes(i));
+		if (!ids.length) return;
+	}
 	const set = new Set(ids);
 	const removed = app.trash.filter((t) => set.has(t.asset.id));
 	app.trash = app.trash.filter((t) => !set.has(t.asset.id));
@@ -484,22 +605,34 @@ export async function deleteForever(ids?: string[]) {
 	await app.reload();
 }
 
-export async function addToAlbum(albumId: number, ids: string[]) {
-	await queued(ids, () => api.albumAssets(albumId, { add: ids }));
-	await app.reload();
-}
-
-export async function removeFromAlbum(albumId: number, ids: string[]) {
-	const set = new Set(ids);
-	const was = app.albums.find((al) => al.id === albumId)?.assetIds.filter((i) => set.has(i)) ?? [];
-	app.albums = app.albums.map((al) => (al.id === albumId ? { ...al, assetIds: al.assetIds.filter((i) => !set.has(i)) } : al));
+/** Album changes are shown at once and saved in turn (later when offline); a refused one goes back
+ *  to what the server has. */
+async function changeAlbum(op: Op, now: () => Promise<unknown>) {
+	app.albums = applyToAlbums(app.albums, [op]);
 	try {
-		await queued(ids, () => api.albumAssets(albumId, { remove: ids }));
+		if (!(await deliver(op, now))) return;
 	} catch (e) {
-		app.albums = app.albums.map((al) => (al.id === albumId ? { ...al, assetIds: [...new Set([...al.assetIds, ...was])] } : al));
+		app.showAlbums();
 		throw e;
 	}
 	await app.reload();
+}
+
+export function addToAlbum(albumId: number, ids: string[]) {
+	return changeAlbum({ kind: 'albumAdd', albumId, ids }, () => queued(ids, () => api.albumAssets(albumId, { add: ids })));
+}
+
+export function removeFromAlbum(albumId: number, ids: string[]) {
+	return changeAlbum({ kind: 'albumRemove', albumId, ids }, () => queued(ids, () => api.albumAssets(albumId, { remove: ids })));
+}
+
+export function renameAlbum(albumId: number, title: string) {
+	return changeAlbum({ kind: 'albumRename', albumId, title }, () => api.updateAlbum(albumId, { title }));
+}
+
+/** Deletes albums (not their photos). */
+export async function deleteAlbums(albumIds: number[]) {
+	for (const albumId of albumIds) await changeAlbum({ kind: 'albumDelete', albumId }, () => api.deleteAlbum(albumId));
 }
 
 export async function createAlbum(title: string, ids: string[] = []) {

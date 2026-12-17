@@ -28,10 +28,11 @@ export function onChangeGiven(fn: () => void) {
 }
 
 /** True when these photos take another change now; else says why in a bubble (offline, or too many
- *  changes still being saved) and returns false. */
-export function mayChange(ids: string[]): boolean {
-	if (!net.online) {
-		hint.show("Offline: changes can't be made until the server is back.");
+ *  changes still being saved) and returns false. `offline`: the change can be made offline (it waits
+ *  in the outbox: favourite, archive, Live on/off, delete, albums). */
+export function mayChange(ids: string[], offline = false): boolean {
+	if (!net.online && !offline) {
+		hint.show('Offline: this change needs the server. Favourites, archiving, Live on/off, deleting and albums work offline.');
 		return false;
 	}
 	if (ids.some((i) => (pendingOps.get(i) ?? 0) >= MAX_QUEUED)) {

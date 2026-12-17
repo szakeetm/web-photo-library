@@ -3,6 +3,7 @@
 	// Sheet listing albums to add photos to, plus "New Album".
 	import { thumbUrl } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
+	import { net } from '#lib/net.svelte.ts';
 	import Icon from './Icon.svelte';
 
 	let { count, onPick, onCreate, onCancel }: {
@@ -29,7 +30,8 @@
 			<button class="btn primary" disabled={!title.trim()}>Create</button>
 		</form>
 	{:else}
-		<button class="row newrow" onclick={() => (creating = true)}>
+		<!-- an album needs the server to be made (adding to one works offline) -->
+		<button class="row newrow" disabled={!net.online} title={net.online ? undefined : 'Needs the server'} onclick={() => (creating = true)}>
 			<span class="cover plus">+</span> <span>New Album…</span>
 		</button>
 	{/if}

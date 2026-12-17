@@ -209,7 +209,7 @@
 	/** Archive / unarchive. When that takes the photo out of this view (archiving in the Library,
 	 *  unarchiving in the Archive), the next photo shows, as for a deletion. */
 	function toggleArchive() {
-		if (!asset || !mayChange([asset.id])) return;
+		if (!asset || !mayChange([asset.id], true)) return;
 		const next = !asset.arc;
 		const path = page.url.pathname;
 		if ((next && path === '/') || (!next && path === '/archive')) {
@@ -221,14 +221,14 @@
 	/** Keep a Live Photo as a still, or make it Live again (database only; exports follow). The photo
 	 *  stays where it is (also in the Live Photos collection) and can still be played. */
 	function toggleStill() {
-		if (!asset || !(asset.live || asset.st) || !mayChange([asset.id])) return;
+		if (!asset || !(asset.live || asset.st) || !mayChange([asset.id], true)) return;
 		const next = !asset.st;
 		setStill([asset.id], next).catch((e) => reportError(e));
 		liveNotice.show(asset.id, next); // said next to the badge
 	}
 
 	function toggleFavorite() {
-		if (asset && mayChange([asset.id])) setFavorite([asset.id], !asset.fav).catch((e) => reportError(e));
+		if (asset && mayChange([asset.id], true)) setFavorite([asset.id], !asset.fav).catch((e) => reportError(e));
 	}
 
 	/** Takes the shown photo out of this list (delete, restore…), then shows its neighbour or closes.
@@ -255,7 +255,7 @@
 
 	/** `immediate` (⌘⌫ / Ctrl+Delete): no question, Undo instead. */
 	function removeUpload(immediate = false) {
-		if (!asset || !mayChange([asset.id])) return;
+		if (!asset || !mayChange([asset.id], true)) return;
 		const id = asset.id;
 		const msg = app.isUpload(id)
 			? "It stays in the Trash until you delete it there (then it's deleted from disk)."
@@ -402,7 +402,7 @@
 			} else if (e.key === 'i') infoOpen = !infoOpen;
 			else if (e.key === 'f' && !trash) toggleFavorite();
 			else if (e.key === 'a' && !trash && !e.metaKey && !e.ctrlKey && !e.altKey) toggleArchive();
-			else if (e.key.toLowerCase() === 's' && !trash && !e.metaKey && !e.ctrlKey && !e.altKey && net.online) toggleStill();
+			else if (e.key.toLowerCase() === 's' && !trash && !e.metaKey && !e.ctrlKey && !e.altKey) toggleStill();
 			else if (deleteKey(e) && !trash && !questionOpen()) {
 				e.preventDefault();
 				removeUpload(deleteKey(e) === 'now');
@@ -762,7 +762,7 @@
 								still={dims.get(`${a.id}/${a.ev}`)}
 								bind:playing={livePlaying}
 								off={a.st ?? false}
-								onToggle={net.online && !trash ? toggleStill : undefined}
+								onToggle={!trash ? toggleStill : undefined}
 							/>
 						{/if}
 					</div>
@@ -814,14 +814,14 @@
 				{/if}
 			{/if}
 		{:else}
-		<button class="icon-btn heart" class:filled={asset?.fav} onclick={toggleFavorite} disabled={!net.online}
+		<button class="icon-btn heart" class:filled={asset?.fav} onclick={toggleFavorite}
 			aria-label={asset?.fav ? 'Unfavourite' : 'Favourite'} aria-pressed={asset?.fav ?? false}><Icon name="heart" /></button>
 		<button class="icon-btn info-btn" class:on={infoOpen} onclick={() => (infoOpen = !infoOpen)} aria-label="Info"
 			><Icon name="info" /></button
 		>
+		<button class="icon-btn" class:on={asset?.arc} onclick={toggleArchive} title={asset?.arc ? 'Unarchive (A)' : 'Archive (A)'}
+			aria-label={asset?.arc ? 'Unarchive' : 'Archive'} aria-pressed={asset?.arc ?? false}><Icon name="archive" /></button>
 		{#if net.online}
-			<button class="icon-btn" class:on={asset?.arc} onclick={toggleArchive} title={asset?.arc ? 'Unarchive (A)' : 'Archive (A)'}
-				aria-label={asset?.arc ? 'Unarchive' : 'Archive'} aria-pressed={asset?.arc ?? false}><Icon name="archive" /></button>
 			{#if isVideo && !asset?.live}
 				<button class="icon-btn" class:on={trimming} onclick={() => (trimming ? (trimming = false) : openTrim())} title="Trim"
 					aria-label="Trim"><Icon name="trim" /></button>
@@ -840,9 +840,9 @@
 					><Icon name="finder" /></button>
 			{/if}
 			<button class="icon-btn" onclick={() => (exporting = true)} title="Download / share" aria-label="Download"><Icon name="download" /></button>
-			{#if asset}
-				<button class="icon-btn" onclick={() => removeUpload()} title="Delete" aria-label="Delete"><Icon name="trash" /></button>
-			{/if}
+		{/if}
+		{#if asset}
+			<button class="icon-btn" onclick={() => removeUpload()} title="Delete" aria-label="Delete"><Icon name="trash" /></button>
 		{/if}
 		{/if}
 	</header>

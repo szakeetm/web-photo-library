@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
-	import { app } from '#lib/state.svelte.ts';
+	import { app, deleteAlbums, renameAlbum } from '#lib/state.svelte.ts';
 	import { sortByLocalTime } from '#lib/dates.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { confirmDownload, pins, pinStatus } from '#lib/pins.svelte.ts';
@@ -47,8 +47,7 @@
 		const title = prompt('Album name', album.title);
 		if (!title?.trim() || title.trim() === album.title) return;
 		try {
-			await api.updateAlbum(album.id, { title: title.trim() });
-			await app.reload();
+			await renameAlbum(album.id, title.trim());
 		} catch (e) {
 			alert((e as Error).message);
 		}
@@ -56,13 +55,12 @@
 	async function remove() {
 		if (!album || !confirm(`Delete the album “${album.title}”?\nThe photos themselves are not deleted.`)) return;
 		try {
-			await api.deleteAlbum(album.id);
+			const gone = deleteAlbums([album.id]);
+			goto('/albums');
+			await gone;
 		} catch (e) {
 			alert((e as Error).message);
-			return;
 		}
-		await app.reload();
-		goto('/albums');
 	}
 </script>
 
@@ -85,8 +83,8 @@
 								>{pin ? 'Remove Download' : 'Download to This Device'}</button>
 						{/if}
 						<button role="menuitem" disabled={!net.online || !items.length} onclick={() => { menu = false; exporting = true; }}>Export Album…</button>
-						<button role="menuitem" disabled={!net.online} onclick={() => { menu = false; rename(); }}>Rename</button>
-						<button role="menuitem" class="danger" disabled={!net.online} onclick={() => { menu = false; remove(); }}>Delete Album</button>
+						<button role="menuitem" onclick={() => { menu = false; rename(); }}>Rename</button>
+						<button role="menuitem" class="danger" onclick={() => { menu = false; remove(); }}>Delete Album</button>
 					</div>
 				{/if}
 			</div>

@@ -47,7 +47,7 @@ class StillBatch {
 		const question = still
 			? `Keep ${what} as still?\n\nThey show as still photos and exports leave their movie out. The original files aren't changed, and Undo or Kept still makes them Live again.`
 			: `Make ${what} Live again?\n\nThey play again and exports include their movie.`;
-		if (!confirm(question) || !mayChange(ids)) return;
+		if (!confirm(question) || !mayChange(ids, true)) return;
 		const done = await this.apply(ids, still);
 		if (!done.length) return;
 		const m = done.length.toLocaleString();
