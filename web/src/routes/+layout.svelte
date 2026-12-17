@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { outbox } from '#lib/outbox.svelte.ts';
+	const changes = (n: number) => (n === 1 ? '1 change' : `${n.toLocaleString()} changes`);
 	import { focusTrap } from '#lib/focusTrap.ts';
 	import '../app.css';
 	import { onMount } from 'svelte';
@@ -366,9 +367,16 @@
 	<main>
 		{#if !net.online}
 			<div class="banner offline" role="status">
-				Offline — showing what's saved on this device. Favourites, archiving, rotating, deleting and album changes are kept and sent
-				when the server is back{outbox.count ? ` (${outbox.count} waiting)` : ''}; editing waits for it.
+				Offline — showing what's saved on this device.
+				{#if outbox.count}
+					<strong>{changes(outbox.count)} waiting to be uploaded</strong>: sent when the server is back.
+				{:else}
+					Favourites, archiving, rotating, deleting and album changes are kept and uploaded when the server is back; editing
+					needs it.
+				{/if}
 			</div>
+		{:else if outbox.count}
+			<div class="banner offline" role="status">Uploading {changes(outbox.count)} made offline…</div>
 		{:else if app.error}
 			<div class="banner">Can't reach the server: {app.error}</div>
 		{/if}
