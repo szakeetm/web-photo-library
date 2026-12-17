@@ -23,6 +23,13 @@ export function imageKey(url: string | URL) {
 	return u.pathname + u.search;
 }
 
+/** The server is still preparing this file (a video being converted): try again later. */
+export class NotReadyError extends Error {
+	constructor() {
+		super('Not ready yet.');
+	}
+}
+
 /** The server couldn't be reached (as opposed to refusing one photo). */
 export class NetworkError extends Error {
 	constructor() {
@@ -30,16 +37,22 @@ export class NetworkError extends Error {
 	}
 }
 
-export type CacheKind = 'thumb' | 'preview' | 'clip';
+export type CacheKind = 'thumb' | 'preview' | 'clip' | 'video';
 export const kindOf = (key: string): CacheKind =>
-	key.startsWith('/api/thumb/') || key.startsWith('/api/faces/') ? 'thumb' : key.endsWith('/motion') ? 'clip' : 'preview';
+	key.startsWith('/api/thumb/') || key.startsWith('/api/faces/')
+		? 'thumb'
+		: key.endsWith('/motion')
+			? 'clip'
+			: /^\/api\/assets\/[^/]+\/video(\?|$)/.test(key)
+				? 'video'
+				: 'preview';
 
 /** Bytes per kind, kept up to date with every change so checking the limit needs no full read. */
 export type CacheTotals = Record<CacheKind, number>;
 const TOTALS = 'cacheTotals';
 /** The pinned part of TOTALS: eviction can't drop those, so it plans against the rest. */
 const PINNED = 'cachePinned';
-const zero = (): CacheTotals => ({ thumb: 0, preview: 0, clip: 0 });
+const zero = (): CacheTotals => ({ thumb: 0, preview: 0, clip: 0, video: 0 });
 interface Totals {
 	all: CacheTotals;
 	pinned: CacheTotals;
@@ -51,7 +64,8 @@ async function loadTotals(tx: ImagesTx): Promise<Totals> {
 	const meta = tx.objectStore('meta');
 	const all = (await meta.get(TOTALS)) as CacheTotals | undefined;
 	const pinned = (await meta.get(PINNED)) as CacheTotals | undefined;
-	return all && pinned ? { all, pinned } : await countTotals(tx);
+	// (stored before videos were kept: their total starts at 0)
+	return all && pinned ? { all: { ...zero(), ...all }, pinned: { ...zero(), ...pinned } } : await countTotals(tx);
 }
 
 /** Applies entry changes (before → after; undefined when absent) to the totals and stores them. */
@@ -136,16 +150,21 @@ export async function touchImages(keys: Iterable<string>) {
  * Fetches `key` into the cache (unless already there) and pins it to `albumId`.
  * Returns the image's size, or throws when the network fails.
  */
-export async function cacheAndPin(key: string, albumId: number): Promise<number> {
+export async function cacheAndPin(key: string, albumId: number, url = key): Promise<number> {
 	const bytes = await pinExisting(key, albumId);
 	if (bytes != null) return bytes;
 	let res: Response;
 	try {
-		res = await fetch(key, { headers: { 'X-Client-Cache': 'pin' } });
+		res = await fetch(url, { headers: { 'X-Client-Cache': 'pin' } });
 	} catch {
 		throw new NetworkError();
 	}
 	if (serverDown(res)) throw new NetworkError();
+	// a video the server is still converting for this device (that request queued it)
+	if (res.status === 202) {
+		res.body?.cancel();
+		throw new NotReadyError();
+	}
 	if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
 	const body = await res.blob();
 	const blob = body.type ? body : new Blob([body], { type: res.headers.get('content-type') ?? '' });
@@ -174,8 +193,8 @@ async function pinExisting(key: string, albumId: number): Promise<number | null>
 	return existing.bytes;
 }
 
-/** Removes `albumId` from every image except those in `keep`. */
-export async function releasePins(albumId: number, keep: Set<string> = new Set()) {
+/** Removes `albumId` from every image except those in `keep`; returns the keys it was removed from. */
+export async function releasePins(albumId: number, keep: Set<string> = new Set()): Promise<string[]> {
 	const d = await imagesDb();
 	const tx = d.transaction(['images', 'meta', 'blobs'], 'readwrite');
 	const totals = await loadTotals(tx);
@@ -192,6 +211,7 @@ export async function releasePins(albumId: number, keep: Set<string> = new Set()
 	}
 	await saveTotals(tx, totals, changes);
 	await tx.done;
+	return changes.map(([e]) => e.url);
 }
 
 // Eviction budgets, as parts of the limit. Live Photo clips may use at most CLIP_SHARE (a few clips
@@ -212,7 +232,7 @@ export class EvictionPlan {
 	private thumbs: number;
 	readonly protectedThumbs: number;
 	constructor(totals: CacheTotals, limit: number, pinned: CacheTotals = zero()) {
-		const sum = (t: CacheTotals) => t.thumb + t.preview + t.clip;
+		const sum = (t: CacheTotals) => t.thumb + t.preview + t.clip + t.video;
 		const budget = Math.max(limit - sum(pinned), BROWSE_SHARE * limit);
 		const clips = totals.clip - pinned.clip;
 		const total = sum(totals) - sum(pinned);
@@ -339,19 +359,22 @@ export interface CacheUsage {
 	previews: number;
 	/** Live Photo motion clips */
 	clips: number;
+	/** videos kept for offline playback */
+	videos: number;
 	pinned: number;
 	count: number;
 	byAlbum: Map<number, number>;
 }
 
 export function summarize(entries: ImageEntry[]): CacheUsage {
-	const u: CacheUsage = { total: 0, thumbs: 0, previews: 0, clips: 0, pinned: 0, count: entries.length, byAlbum: new Map() };
+	const u: CacheUsage = { total: 0, thumbs: 0, previews: 0, clips: 0, videos: 0, pinned: 0, count: entries.length, byAlbum: new Map() };
 	for (const e of entries) {
 		u.total += e.bytes;
 		// the same kinds eviction uses (face crops count as thumbnails)
 		const kind = kindOf(e.url);
 		if (kind === 'thumb') u.thumbs += e.bytes;
 		else if (kind === 'clip') u.clips += e.bytes;
+		else if (kind === 'video') u.videos += e.bytes;
 		else u.previews += e.bytes;
 		if (e.pins.length) u.pinned += e.bytes;
 		for (const p of e.pins) u.byAlbum.set(p, (u.byAlbum.get(p) ?? 0) + e.bytes);

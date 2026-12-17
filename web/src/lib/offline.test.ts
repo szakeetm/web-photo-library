@@ -202,6 +202,6 @@ describe('cache budgets', () => {
 		await recordImage('/api/preview/a', 50);
 		await recordImage('/api/preview/a', 40); // re-recorded smaller
 		await recordImage('/api/assets/x/motion', 30);
-		expect(await cacheTotals()).toEqual({ thumb: 5, preview: 40, clip: 30 });
+		expect(await cacheTotals()).toEqual({ thumb: 5, preview: 40, clip: 30, video: 0 });
 	});
 });

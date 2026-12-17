@@ -14,6 +14,7 @@
 	import { net } from '#lib/net.svelte.ts';
 	import { formatDuration } from '#lib/video.ts';
 	import { serverDown } from '#lib/http.ts';
+	import { cachedClip } from '#lib/imageCache.ts';
 
 	let {
 		asset,
@@ -50,11 +51,31 @@
 	/** Bumped on every probe and on teardown, so stale answers are dropped. */
 	let gen = 0;
 
+	/** A blob URL of a video downloaded to this device (recent photos), to revoke on teardown. */
+	let blobUrl: string | null = null;
+
 	async function probe() {
 		const my = ++gen;
 		const id = asset.id;
 		if (phase !== 'preparing') phase = 'probing';
 		const stale = () => my !== gen;
+		// Downloaded for offline: played from the device, online or not.
+		const kept = app.local ? null : await cachedClip(videoUrl(id)).catch(() => null);
+		if (stale()) return;
+		if (kept) {
+			blobUrl = URL.createObjectURL(kept);
+			starting = true;
+			phase = 'ready';
+			src = blobUrl;
+			await tick();
+			if (stale()) return;
+			play();
+			return;
+		}
+		if (!net.online) {
+			phase = 'offline';
+			return;
+		}
 		let res: Response;
 		try {
 			res = await fetch(videoUrl(id, app.local), { headers: { Range: 'bytes=0-1' }, cache: 'no-store' });
@@ -104,6 +125,8 @@
 			video.load(); // releases the connection
 		}
 		src = null;
+		if (blobUrl) URL.revokeObjectURL(blobUrl);
+		blobUrl = null;
 		shown = false;
 		starting = false;
 		phase = 'idle';
@@ -112,7 +135,7 @@
 	// Start when the slide becomes current; pause and drop the source when it stops being current.
 	$effect(() => {
 		if (!active) return;
-		untrack(() => (net.online ? probe() : (phase = 'offline')));
+		untrack(() => probe());
 		return teardown;
 	});
 

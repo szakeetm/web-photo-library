@@ -23,10 +23,13 @@ export interface ImageEntry {
 
 /** A downloaded album or folder (thumbnails and previews of its photos kept on the device). */
 export interface PinRecord {
-	/** The pin id (the store's key): an album's id, or −id of a folder. */
+	/** The pin id (the store's key): an album's id, −id of a folder, or 0 for recent photos. */
 	albumId: number;
 	/** Set for a folder download (photos of the folder and all its subfolders). */
 	folder?: { root: import('./api.ts').RootName; relPath: string };
+	/** Set for the recent photos download (pin id RECENT_PIN): the photos taken in the last `months`,
+	 *  with `videos` also videos and Live Photo motion. */
+	recent?: { months: number; videos: boolean };
 	title: string;
 	state: 'downloading' | 'done';
 	total: number;

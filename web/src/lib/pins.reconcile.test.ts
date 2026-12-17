@@ -14,8 +14,12 @@ vi.mock('./imageCache', () => ({
 	cacheAndPin: async () => 10,
 	evictToLimit: async () => {},
 	getLimit: async () => 1e9,
-	releasePins: async () => {},
-	NetworkError: class extends Error {}
+	releasePins: async () => [],
+	deleteImages: async () => {},
+	kindOf: (k: string) => (k.includes('/video') ? 'video' : k.endsWith('/motion') ? 'clip' : 'preview'),
+	motionKey: (id: string) => `/api/assets/${id}/motion`,
+	NetworkError: class extends Error {},
+	NotReadyError: class extends Error {}
 }));
 vi.mock('./net.svelte', () => ({ net: { online: true, check() {} } }));
 const app = vi.hoisted(() => ({
@@ -59,5 +63,28 @@ describe('reconciling downloads', () => {
 		expect(pins.has(-3)).toBe(false);
 		expect(pins.records[-12]?.folder?.relPath).toBe('Trips');
 		expect(stored.has(-12)).toBe(true);
+	});
+});
+
+describe('recent photos', async () => {
+	const { recentAssets, recentImageUrls, recentCutoff } = await import('./pins.svelte');
+	const now = new Date('2026-12-17T12:00:00');
+	const asset = (id: string, t: string, extra = {}) => ({ id, t, ev: 0, folders: [], ...extra }) as never;
+	const lib = [asset('old', '2026-06-01T10:00:00Z'), asset('new', '2026-12-10T10:00:00Z'), asset('mid', '2026-10-01T10:00:00Z', { dur: 5 }), asset('live', '2026-12-01T10:00:00Z', { live: true })];
+
+	it('keeps the photos of the window, newest first', () => {
+		expect(recentCutoff(1, now)).toBe(new Date('2026-11-17T00:00:00').getTime());
+		expect(recentAssets(lib, 1, now).map((a) => a.id)).toEqual(['new', 'live']);
+		expect(recentAssets(lib, 3, now).map((a) => a.id)).toEqual(['new', 'live', 'mid']);
+		expect(recentAssets(lib, 12, now)).toHaveLength(4);
+	});
+
+	it('adds videos and Live Photo motion only when asked', () => {
+		const assets = recentAssets(lib, 3, now);
+		expect(recentImageUrls(assets, 'jpeg', false).some((u) => u.includes('/video') || u.endsWith('/motion'))).toBe(false);
+		const withVideos = recentImageUrls(assets, 'jpeg', true);
+		expect(withVideos.filter((u) => u.startsWith('/api/assets/mid/video'))).toHaveLength(1);
+		expect(withVideos).toContain('/api/assets/live/motion');
+		expect(withVideos.some((u) => u.startsWith('/api/assets/new/'))).toBe(false);
 	});
 });

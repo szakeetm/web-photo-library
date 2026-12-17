@@ -1,11 +1,13 @@
 // Downloaded albums and folders: their thumbnails and previews (current edit version, this device's
 // format) are pinned in the image cache so they work offline. A folder download covers its subfolders.
 // Downloads continue only while the app is open and resume on the next launch; a re-edited photo gets
-// its new images pinned and the old ones released. Pin ids: an album's id, −id for a folder.
+// its new images pinned and the old ones released. Pin ids: an album's id, −id for a folder, 0 for
+// recent photos (a rolling window: photos that leave it are released, unless an album or folder
+// download also holds them; their videos are deleted).
 import { inFolders, type AssetIndex } from './assetIndex';
-import { previewUrl, thumbUrl, type CatalogAlbum, type CatalogAsset, type FolderNode, type ImageFmt } from './api';
+import { motionUrl, previewUrl, thumbUrl, videoUrl, type CatalogAlbum, type CatalogAsset, type FolderNode, type ImageFmt } from './api';
 import { db, type PinRecord } from './db';
-import { cacheAndPin, evictToLimit, getLimit, NetworkError, releasePins } from './imageCache';
+import { cacheAndPin, deleteImages, evictToLimit, getLimit, kindOf, motionKey, NetworkError, NotReadyError, releasePins } from './imageCache';
 import { net } from './net.svelte';
 import { formatBytes } from './format';
 import { app, onSynced } from './state.svelte';
@@ -24,6 +26,41 @@ function imageUrls(ids: Iterable<string>, byId: Map<string, CatalogAsset>, fmt: 
 	}
 	return out;
 }
+
+/** Pin id of the recent photos download. */
+export const RECENT_PIN = 0;
+/** Windows offered for recent photos, in months. */
+export const RECENT_MONTHS = [1, 3, 6, 12];
+
+/** Start of the day `months` months before `now`. */
+export function recentCutoff(months: number, now = new Date()): number {
+	const d = new Date(now);
+	d.setMonth(d.getMonth() - months);
+	d.setHours(0, 0, 0, 0);
+	return d.getTime();
+}
+
+/** Library photos (not archived) taken in the last `months`, newest first. */
+export function recentAssets(library: CatalogAsset[], months: number, now = new Date()): CatalogAsset[] {
+	const cutoff = recentCutoff(months, now);
+	return library.filter((a) => Date.parse(a.t) >= cutoff).sort((a, b) => Date.parse(b.t) - Date.parse(a.t));
+}
+
+/** What recent photos keep: thumbnails and previews; with `videos`, the playable video and the Live
+ *  Photo motion (all of the newest photos first, so the newest are offline soonest). */
+export function recentImageUrls(assets: CatalogAsset[], fmt: ImageFmt, videos: boolean): string[] {
+	const out = imageUrls(assets.map((a) => a.id), new Map(assets.map((a) => [a.id, a])), fmt);
+	if (videos)
+		for (const a of assets) {
+			if (a.dur != null) out.push(videoUrl(a.id));
+			else if (a.live) out.push(motionKey(a.id));
+		}
+	return out;
+}
+
+/** Where a cache key is fetched from: a motion clip is kept under one key for every browser, but
+ *  fetched as this browser plays it. */
+const fetchUrl = (key: string) => (key.endsWith('/motion') ? motionUrl(key.split('/')[3]) : key);
 
 /** `folder` and all folders below it. */
 export function folderSubtree(folder: FolderNode, folders: FolderNode[]): Set<number> {
@@ -105,6 +142,32 @@ class Pins {
 		await this.begin(album.id, album.title);
 	}
 
+	/** The recent photos download, or undefined when off. */
+	get recent(): PinRecord | undefined {
+		return this.records[RECENT_PIN];
+	}
+
+	/** Keeps the photos of the last `months` on this device (with `videos`, videos and Live Photo
+	 *  motion too); null turns it off. */
+	async setRecent(months: number | null, videos: boolean) {
+		if (months == null) return this.remove(RECENT_PIN);
+		const prev = this.recent;
+		if (prev?.recent?.months === months && prev.recent.videos === videos) return;
+		navigator.storage?.persist?.().catch(() => {});
+		await this.save({
+			albumId: RECENT_PIN,
+			title: 'Recent photos',
+			recent: { months, videos },
+			state: 'downloading',
+			total: 0,
+			done: 0,
+			bytes: 0,
+			updatedAt: Date.now()
+		});
+		this.verified.delete(RECENT_PIN);
+		this.reconcile();
+	}
+
 	async downloadFolder(folder: FolderNode, title: string) {
 		await this.begin(folderPinId(folder), title, { root: folder.root, relPath: folder.relPath });
 	}
@@ -146,7 +209,7 @@ class Pins {
 		this.records = next;
 		this.verified.delete(albumId);
 		await (await db()).delete('pins', albumId);
-		await releasePins(albumId);
+		await dropVideos(await releasePins(albumId));
 	}
 
 	private async save(p: PinRecord) {
@@ -204,12 +267,14 @@ class Pins {
 			const before = this.verified.get(album.id);
 			if (rec.state === 'done' && before && before.length === urls.length && before.every((u, i) => u === urls[i])) continue;
 			this.verified.delete(album.id);
-			await releasePins(album.id, new Set(urls));
+			// photos that left the window (recent photos) or the album: no longer downloaded
+			await dropVideos(await releasePins(album.id, new Set(urls)));
 			if (!this.has(album.id)) continue; // removed meanwhile
 			if (!net.online) continue;
 			let done = 0;
 			let bytes = 0;
 			let failed = false;
+			let pending = false; // videos the server is still converting: finished on a later pass
 			let next = 0;
 			// A finished album is re-checked quietly (it only fetches what changed).
 			if (rec.state !== 'done') await this.save({ ...rec, title: album.title, state: 'downloading', total: urls.length, done: 0 });
@@ -217,7 +282,7 @@ class Pins {
 				while (next < urls.length && !failed && this.has(album.id)) {
 					const url = urls[next++];
 					try {
-						const n = await cacheAndPin(url, album.id); // not `bytes += await …`: workers run concurrently
+						const n = await cacheAndPin(url, album.id, fetchUrl(url)); // not `bytes += await …`: workers run concurrently
 						bytes += n;
 						done++;
 						const rec = this.records[album.id];
@@ -225,7 +290,9 @@ class Pins {
 							this.records = { ...this.records, [album.id]: { ...rec, done, total: urls.length } };
 						}
 					} catch (e) {
-						if (e instanceof NetworkError || !net.online) {
+						if (e instanceof NotReadyError) {
+							pending = true;
+						} else if (e instanceof NetworkError || !net.online) {
 							// Stop and stay "downloading": resumes when the server is back.
 							failed = true;
 							if (e instanceof NetworkError) net.check();
@@ -240,11 +307,11 @@ class Pins {
 			await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 			const current = this.records[album.id];
 			if (!current) continue; // removed meanwhile
-			if (!failed) this.verified.set(album.id, urls);
+			if (!failed && !pending) this.verified.set(album.id, urls);
 			await this.save({
 				...current,
 				title: album.title,
-				state: failed ? 'downloading' : 'done',
+				state: failed || pending ? 'downloading' : 'done',
 				total: urls.length,
 				done,
 				bytes,
@@ -255,6 +322,10 @@ class Pins {
 
 	/** What a download currently covers; null when its album or folder no longer exists. */
 	private resolve(rec: PinRecord): { pinId: number; title: string; urls: string[] } | null {
+		if (rec.recent) {
+			const { months, videos } = rec.recent;
+			return { pinId: RECENT_PIN, title: rec.title, urls: recentImageUrls(recentAssets(app.index.library, months), app.fmt, videos) };
+		}
 		if (rec.folder) {
 			const { root, relPath } = rec.folder;
 			const folder =
@@ -266,6 +337,12 @@ class Pins {
 		const album = app.albums.find((a) => a.id === rec.albumId);
 		return album ? { pinId: album.id, title: album.title, urls: albumImageUrls(album, app.byId, app.fmt) } : null;
 	}
+}
+
+/** Released videos and motion clips are deleted (unless another download holds them): kept as
+ *  browsing cache, a few would push out thousands of thumbnails. */
+async function dropVideos(keys: string[]) {
+	await deleteImages(keys.filter((k) => kindOf(k) === 'video' || kindOf(k) === 'clip'));
 }
 
 export const pins = new Pins();

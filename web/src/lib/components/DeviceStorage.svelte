@@ -70,7 +70,7 @@
 
 	/** Removes the offline downloads (and their images); photos kept from browsing stay. */
 	async function removeDownloads() {
-		if (!confirm('Remove all offline downloads (albums and folders) from this device? Other cached photos are kept.')) return;
+		if (!confirm(`Remove all offline downloads (albums and folders${pins.recent ? ', and recent photos' : ''}) from this device? Other cached photos are kept.`)) return;
 		busy = true;
 		try {
 			const keys = await pinnedKeys();
@@ -82,7 +82,8 @@
 		}
 	}
 
-	const downloaded = $derived(Object.values(pins.records));
+	// (recent photos have their own setting above)
+	const downloaded = $derived(Object.values(pins.records).filter((p) => !p.recent));
 	// a folder of any source: local folders, uploads, a Photos library, an rclone folder (pCloud…)
 	const pinHref = (p: PinRecord) => (p.folder ? folderHref(p.folder.root, p.folder.relPath) : `/albums/${p.albumId}`);
 	const pct = $derived(u ? Math.min(100, (u.total / limit) * 100) : 0);
@@ -97,6 +98,7 @@
 			<div class="muted small">
 				{fmt(u.total)} of {fmtLimit(limit)} · thumbnails {fmt(u.thumbs)} · previews {fmt(u.previews)}
 				{#if u.clips}· Live Photo clips {fmt(u.clips)}{/if}
+				{#if u.videos}· videos {fmt(u.videos)}{/if}
 				{#if u.pinned}· downloads {fmt(u.pinned)}{/if}
 			</div>
 			{#if quota}<div class="muted small">The browser allows this app up to {fmt(quota)}.{persisted === false ? ' The browser may clear it when the disk is nearly full.' : ''}</div>{/if}

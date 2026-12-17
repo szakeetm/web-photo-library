@@ -4,6 +4,7 @@
 	import { deleteFlow } from '#lib/deleteFlow.svelte.ts';
 	import { livePrefetch } from '#lib/livePrefetch.svelte.ts';
 	import DeviceStorage from '#lib/components/DeviceStorage.svelte';
+	import RecentDownload from '#lib/components/RecentDownload.svelte';
 	import { isIOS } from '#lib/download.ts';
 	import { installedApp as installed, isAndroid, isFirefox, isSafari } from '#lib/platform.ts';
 </script>
@@ -65,6 +66,13 @@
 		</label>
 	</div>
 </section>
+
+{#if !app.local}
+	<section>
+		<h3>Offline</h3>
+		<RecentDownload />
+	</section>
+{/if}
 
 <section>
 	<h3>Storage</h3>
