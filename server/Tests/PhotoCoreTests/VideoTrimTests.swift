@@ -71,6 +71,9 @@ import GRDB
         let s = VideoRotationService(db: db)
         #expect(try s.rotate(id: id, clockwise: false) == 3)
         #expect(try s.rotate(id: id, clockwise: true) == 0)
+        #expect(try s.set(id: id, turns: 1) == 1)
+        #expect(try s.set(id: id, turns: 1) == 1) // asked again: not turned twice
+        #expect(try s.set(id: id, turns: 0) == 0)
         #expect(try s.turns(id: id) == 0)
         #expect(try db.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM video_rotation") } == 0)
     }

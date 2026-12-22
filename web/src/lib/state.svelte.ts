@@ -7,12 +7,13 @@ import { sortByLocalTime } from './dates';
 import { buildIndex } from './assetIndex';
 import { net } from './net.svelte';
 import { OfflineError, queued } from './changeQueue.svelte';
-import { outbox, applyToAlbums, applyToAssets, OUTBOX_KEY, type Entry, type Op } from './outbox.svelte';
+import { outbox, applyToAlbums, applyToAssets, opKeys, type Entry, type Goal, type Op } from './outbox.svelte';
 import { hint } from './hint.svelte';
 export { mayChange, isChanging, queued, changesSettled, reportError, pendingOps, OfflineError } from './changeQueue.svelte';
 import { loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
 import { db, type CatalogMeta } from './db';
-import { emptyRecipe, isIdentity, normalize } from './editor/recipe';
+import { openOutboxStore } from './outboxStore';
+import { emptyRecipe, isIdentity, normalize, sameRecipe, type Recipe } from './editor/recipe';
 import { rotateClockwise, rotateCounterClockwise } from './editor/geometry';
 
 /** Listeners run after every successful sync (e.g. downloaded albums re-check their photos). */
@@ -305,42 +306,28 @@ function patchAssets(ids: string[], patch: Partial<CatalogAsset>) {
 	app.assets = app.assets.map((a) => (set.has(a.id) ? { ...a, ...patch } : a));
 }
 
-/** Changes shown before the server has them (a patch, or null: deleted), so a catalog that arrives
- *  meanwhile (a full download takes seconds) doesn't undo them on screen. The newest change per photo wins. */
-const pending = new Map<string, { patch: Partial<CatalogAsset> | null; token: symbol }>();
+/** The photos with the changes the server hasn't confirmed, so a catalog that arrives meanwhile (a
+ *  full download takes seconds) doesn't undo them on screen. */
+const withPending = (list: CatalogAsset[]) => applyToAssets(list, outbox.entries);
 
-function withPending(list: CatalogAsset[]): CatalogAsset[] {
-	list = applyToAssets(list, outbox.entries);
-	if (!pending.size) return list;
-	const out: CatalogAsset[] = [];
-	for (const a of list) {
-		const p = pending.get(a.id);
-		if (!p) out.push(a);
-		else if (p.patch) out.push({ ...a, ...p.patch });
-	}
-	return out;
-}
-
-/** Shows `patch` (null: hides) on `ids` while `op` runs. */
-async function whilePending<T>(ids: string[], patch: Partial<CatalogAsset> | null, op: () => Promise<T>): Promise<T> {
-	const token = Symbol();
-	for (const id of ids) pending.set(id, { patch, token });
-	try {
-		return await op();
-	} finally {
-		for (const id of ids) if (pending.get(id)?.token === token) pending.delete(id);
-	}
-}
-
-// ---- Changes that also work offline (kept in the outbox until the server is back) ----------------
+// ---- Changes that also work offline (kept in the outbox until the server has them) ---------------
 
 async function loadOutbox() {
-	await outbox.load({
-		get: async () => (await (await db()).get('meta', OUTBOX_KEY)) as Entry[] | undefined,
-		put: async (list) => void (await (await db()).put('meta', list, OUTBOX_KEY))
-	});
-	// rotations made offline in an earlier session: shown turned until they are sent
-	for (const e of outbox.entries) if (e.kind === 'rotate') addTurn(e.ids[0], e.turns);
+	const showTurns = (list: Entry[]) => {
+		// rotations an earlier session didn't get to the server: shown turned until they are sent
+		for (const e of list) if (e.kind === 'rotate') addTurn(e.ids[0], e.turns);
+	};
+	await outbox.load(
+		await openOutboxStore((left) => {
+			// another tab closed with changes the server doesn't have
+			outbox.adopt(left);
+			showTurns(left);
+			app.assets = withPending(app.assets);
+			app.showAlbums();
+			void app.reload();
+		})
+	);
+	showTurns(outbox.entries);
 }
 
 /** The server wasn't reached (or didn't answer): the change can wait and be sent again. */
@@ -353,41 +340,46 @@ export function isLost(e: unknown): boolean {
 	);
 }
 
-/** Sends one waiting change (after earlier changes to the same photos). */
-function sendOp(op: Op): Promise<unknown> {
+/** Asks the server for a change (kept in the outbox as number `n`). */
+async function request(op: Op, n: number): Promise<unknown> {
 	switch (op.kind) {
 		case 'fav':
-			return queued(op.ids, () => api.setFavorite(op.ids, op.value));
+			return api.setFavorite(op.ids, op.value);
 		case 'arc':
-			return queued(op.ids, () => api.setArchived(op.ids, op.value));
+			return api.setArchived(op.ids, op.value);
 		case 'still':
-			return queued(op.ids, () => api.setStill(op.ids, op.value));
+			return api.setStill(op.ids, op.value);
 		case 'delete':
-			return queued(op.ids, () => api.deletePhotos(op.ids));
+			return api.deletePhotos(op.ids);
 		case 'albumAdd':
-			return queued(op.ids, () => api.albumAssets(op.albumId, { add: op.ids }));
+			return api.albumAssets(op.albumId, { add: op.ids });
 		case 'albumRemove':
-			return queued(op.ids, () => api.albumAssets(op.albumId, { remove: op.ids }));
+			return api.albumAssets(op.albumId, { remove: op.ids });
 		case 'albumRename':
 			return api.updateAlbum(op.albumId, { title: op.title });
 		case 'albumDelete':
-			return api.deleteAlbum(op.albumId);
-		case 'rotate': {
-			const [id] = op.ids;
-			return queued([id], async () => {
-				const { asset } = await turnPhotoBy(id, op.turns);
-				await swapTurned(id, asset, op.turns, true);
+			return api.deleteAlbum(op.albumId).catch((e) => {
+				if (!(e instanceof ApiError && e.status === 404)) throw e; // already gone: that was the point
 			});
-		}
+		case 'rotate':
+			return turnPhoto(op.ids[0], op.turns, n, true);
 	}
 }
 
-/** Sends the changes made offline; one the server refuses is dropped (and said so), and the screen
+/** Sends change `n` after earlier changes to the same photos or album; not while one of those waits. */
+function inTurn(op: Op, n: number, send: (n: number) => Promise<unknown> = (n) => request(op, n)): Promise<unknown> {
+	return queued(opKeys(op), () => {
+		if (outbox.blocked(n)) throw new OfflineError();
+		return send(n);
+	});
+}
+
+/** Sends the waiting changes; one the server refuses is dropped (and said so), and the screen
  *  goes back to what the server has for it. */
 async function flushOutbox() {
 	let dropped = 0;
 	await outbox.flush(
-		async (op) => void (await sendOp(op)),
+		async (op) => void (await inTurn(op, op.n)),
 		isLost,
 		(op) => {
 			dropped++;
@@ -395,27 +387,33 @@ async function flushOutbox() {
 		}
 	);
 	if (dropped) {
-		hint.show(`${dropped === 1 ? 'A change' : `${dropped} changes`} made offline couldn't be saved (changed on another device meanwhile?).`, 6000);
+		hint.show(`${dropped === 1 ? 'A change' : `${dropped} changes`} kept on this device couldn't be saved (changed on another device meanwhile?).`, 6000);
 		await app.resetFromReplica();
 	}
 }
 
-/** Sends a change now; or keeps it for later when the server can't be reached, or when changes made
- *  offline are still waiting (they go first). True when the server has it now. */
-async function deliver(op: Op, now: () => Promise<unknown>): Promise<boolean> {
+/** Keeps a change on the device and sends it now; it waits when the server can't be reached, or when
+ *  earlier changes still wait (they go first). True when the server has it now; throws when it was
+ *  refused. */
+async function deliver(op: Op, send?: (n: number) => Promise<unknown>): Promise<boolean> {
 	if (!net.online || outbox.count) {
 		await outbox.add(op);
 		if (net.online) void app.reload();
 		return false;
 	}
+	const n = outbox.begin(op);
 	try {
-		await now();
-		return true;
+		await inTurn(op, n, send);
 	} catch (e) {
-		if (!isLost(e)) throw e;
-		await outbox.add(op);
-		return false;
+		if (isLost(e)) {
+			outbox.release(n);
+			return false;
+		}
+		await outbox.done(n);
+		throw e;
 	}
+	await outbox.done(n);
+	return true;
 }
 
 /** Favourite / unfavourite: shown at once, saved in turn (later when offline). */
@@ -423,10 +421,7 @@ export async function setFavorite(ids: string[], favorite: boolean) {
 	const was = new Map(ids.map((i) => [i, app.byId.get(i)?.fav ?? false]));
 	patchAssets(ids, { fav: favorite });
 	try {
-		const now = await deliver({ kind: 'fav', ids, value: favorite }, () =>
-			whilePending(ids, { fav: favorite }, () => queued(ids, () => api.setFavorite(ids, favorite)))
-		);
-		if (!now) return;
+		if (!(await deliver({ kind: 'fav', ids, value: favorite }))) return;
 	} catch (e) {
 		// only these photos go back (other changes made meanwhile stay)
 		const byId = app.byId;
@@ -447,10 +442,7 @@ export async function setStill(ids: string[], still: boolean) {
 	const flags = (s: boolean) => ({ live: s ? undefined : true, st: s ? true : undefined });
 	patchAssets(chosen, flags(still));
 	try {
-		const now = await deliver({ kind: 'still', ids: chosen, value: still }, () =>
-			whilePending(chosen, flags(still), () => queued(chosen, () => api.setStill(chosen, still)))
-		);
-		if (!now) return;
+		if (!(await deliver({ kind: 'still', ids: chosen, value: still }))) return;
 	} catch (e) {
 		const byId = app.byId;
 		patchAssets(chosen.filter((i) => !!byId.get(i)?.st === still), flags(!still));
@@ -464,10 +456,7 @@ export async function setArchived(ids: string[], archived: boolean) {
 	const was = new Map(ids.map((i) => [i, app.byId.get(i)?.arc ?? false]));
 	patchAssets(ids, { arc: archived || undefined });
 	try {
-		const now = await deliver({ kind: 'arc', ids, value: archived }, () =>
-			whilePending(ids, { arc: archived || undefined }, () => queued(ids, () => api.setArchived(ids, archived)))
-		);
-		if (!now) return;
+		if (!(await deliver({ kind: 'arc', ids, value: archived }))) return;
 	} catch (e) {
 		const byId = app.byId;
 		for (const f of [true, false]) {
@@ -500,31 +489,37 @@ function preload(url: string) {
 	});
 }
 
-/** Turns photos a quarter turn without opening the editor: the current edit (crop included) turns
- * with the image and is saved as a new edit version. A video's rotation is kept on the server (applied
- * when playing and exporting) and its poster turned. A few are saved at
- * once; the first error is thrown after the rest are done. The picture turns on screen at once;
- * `preview`: also load the viewer's rendition before showing the saved one; `beforeSwap` runs just
- * before a photo's new rendition replaces the turned picture. */
-async function turnPhoto(id: string, clockwise: boolean) {
-	return turnPhotoBy(id, clockwise ? 1 : -1);
+/** Sends one photo's turn (change `n`) and puts its new rendition on screen. */
+async function turnPhoto(id: string, turns: number, n: number, preview: boolean, beforeSwap?: (id: string) => void) {
+	const { asset } = await saveTurn(id, turns, n);
+	await outbox.done(n); // loading the new picture below can take a while
+	await swapTurned(id, asset, turns, preview, beforeSwap);
 }
 
-/** Turns a photo by `turns` quarter turns (clockwise +) in one saved edit (a video: one call each). */
-async function turnPhotoBy(id: string, turns: number): Promise<{ asset: CatalogAsset }> {
-	const n = ((turns % 4) + 4) % 4;
-	const steps = n === 3 ? [false] : Array.from({ length: n }, () => true);
-	if (app.byId.get(id)?.dur != null) {
-		let last: { asset: CatalogAsset } | undefined;
-		for (const cw of steps) last = await api.rotateVideo(id, cw);
-		return last ?? { asset: app.byId.get(id)! };
+/** Turns a photo by `turns` quarter turns (clockwise +) in one saved edit. What it leads to is kept
+ *  with the change (number `n`) first: sent again because the answer never came, it doesn't turn twice. */
+async function saveTurn(id: string, turns: number, n: number): Promise<{ asset: CatalogAsset }> {
+	const kept = outbox.goal(n);
+	const keep = async <T extends Goal>(goal: T) => {
+		await outbox.setGoal(n, goal);
+		return goal;
+	};
+	const video = app.byId.get(id);
+	if (video?.dur != null) {
+		const goal = typeof kept === 'number' ? kept : await keep(quarter((video.ro ?? 0) + turns));
+		return api.rotateVideo(id, goal);
 	}
 	const h = await api.edits(id);
-	let turned = h.versions.find((v) => v.version === h.current)?.recipe ?? emptyRecipe();
-	for (const cw of steps) turned = cw ? rotateClockwise(turned) : rotateCounterClockwise(turned);
-	turned = normalize(turned);
-	return isIdentity(turned) ? api.revertEdit(id) : api.saveEdit(id, turned);
+	const now: Recipe = h.versions.find((v) => v.version === h.current)?.recipe ?? emptyRecipe();
+	if (typeof kept === 'object' && sameRecipe(now, kept)) return isIdentity(kept) ? api.revertEdit(id) : api.saveEdit(id, kept);
+	const q = quarter(turns);
+	let turned = now;
+	for (let i = 0; i < (q === 3 ? 1 : q); i++) turned = q === 3 ? rotateCounterClockwise(turned) : rotateClockwise(turned);
+	const goal = await keep(normalize(turned));
+	return isIdentity(goal) ? api.revertEdit(id) : api.saveEdit(id, goal);
 }
+
+const quarter = (turns: number) => ((turns % 4) + 4) % 4;
 
 /** Puts a turned photo's new rendition in place of the picture turned on screen: loaded first, then
  *  swapped in together with dropping its `turns` (an old thumbnail stays on top for a moment). */
@@ -541,6 +536,12 @@ async function swapTurned(id: string, asset: CatalogAsset, turns: number, previe
 	addTurn(id, -turns);
 }
 
+/** Turns photos a quarter turn without opening the editor: the current edit (crop included) turns
+ * with the image and is saved as a new edit version. A video's rotation is kept on the server (applied
+ * when playing and exporting) and its poster turned. A few are saved at
+ * once; the first error is thrown after the rest are done. The picture turns on screen at once;
+ * `preview`: also load the viewer's rendition before showing the saved one; `beforeSwap` runs just
+ * before a photo's new rendition replaces the turned picture. */
 export async function rotatePhotos(
 	ids: string[],
 	clockwise: boolean,
@@ -551,22 +552,13 @@ export async function rotatePhotos(
 	for (const id of photos) addTurn(id, d);
 	let failed: unknown = null;
 	const one = async (id: string) => {
-		// offline (or earlier offline changes still waiting): the turn stays on screen until it's sent
-		const op: Op = { kind: 'rotate', ids: [id], turns: d };
-		if (!net.online || outbox.count) {
-			await outbox.add(op);
-			return;
+		// offline (or lost on the way): the turn stays on screen until it's sent
+		try {
+			await deliver({ kind: 'rotate', ids: [id], turns: d }, (n) => turnPhoto(id, d, n, preview, beforeSwap));
+		} catch (e) {
+			addTurn(id, -d);
+			failed ??= e;
 		}
-		const next = queued([id], async () => {
-				const { asset } = await turnPhoto(id, clockwise);
-				// swap in the new rendition only once it is loaded, together with dropping this turn
-				await swapTurned(id, asset, d, preview, beforeSwap);
-			}).catch(async (e) => {
-				if (isLost(e)) return void (await outbox.add(op));
-				addTurn(id, -d);
-				throw e;
-			});
-		return next.catch((e) => (failed ??= e));
 	};
 	const queue = [...photos];
 	await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
@@ -600,16 +592,7 @@ export async function deletePhotos(ids: string[]) {
 	const removed = app.assets.filter((a) => set.has(a.id));
 	app.assets = app.assets.filter((a) => !set.has(a.id));
 	try {
-		// a sync meanwhile (a rotation's own app.reload()) mustn't bring them back
-		const now = await deliver({ kind: 'delete', ids }, () =>
-			whilePending(ids, null, () =>
-				queued(ids, () => {
-					app.assets = app.assets.filter((a) => !set.has(a.id));
-					return api.deletePhotos(ids);
-				})
-			)
-		);
-		if (!now) return;
+		if (!(await deliver({ kind: 'delete', ids }))) return;
 	} catch (e) {
 		// only these photos come back (other changes made meanwhile stay)
 		const have = new Set(app.assets.map((a) => a.id));
@@ -663,10 +646,10 @@ export async function deleteForever(ids?: string[]) {
 
 /** Album changes are shown at once and saved in turn (later when offline); a refused one goes back
  *  to what the server has. */
-async function changeAlbum(op: Op, now: () => Promise<unknown>) {
+async function changeAlbum(op: Op) {
 	app.albums = applyToAlbums(app.albums, [op]);
 	try {
-		if (!(await deliver(op, now))) return;
+		if (!(await deliver(op))) return;
 	} catch (e) {
 		app.showAlbums();
 		throw e;
@@ -675,20 +658,20 @@ async function changeAlbum(op: Op, now: () => Promise<unknown>) {
 }
 
 export function addToAlbum(albumId: number, ids: string[]) {
-	return changeAlbum({ kind: 'albumAdd', albumId, ids }, () => queued(ids, () => api.albumAssets(albumId, { add: ids })));
+	return changeAlbum({ kind: 'albumAdd', albumId, ids });
 }
 
 export function removeFromAlbum(albumId: number, ids: string[]) {
-	return changeAlbum({ kind: 'albumRemove', albumId, ids }, () => queued(ids, () => api.albumAssets(albumId, { remove: ids })));
+	return changeAlbum({ kind: 'albumRemove', albumId, ids });
 }
 
 export function renameAlbum(albumId: number, title: string) {
-	return changeAlbum({ kind: 'albumRename', albumId, title }, () => api.updateAlbum(albumId, { title }));
+	return changeAlbum({ kind: 'albumRename', albumId, title });
 }
 
 /** Deletes albums (not their photos). */
 export async function deleteAlbums(albumIds: number[]) {
-	for (const albumId of albumIds) await changeAlbum({ kind: 'albumDelete', albumId }, () => api.deleteAlbum(albumId));
+	for (const albumId of albumIds) await changeAlbum({ kind: 'albumDelete', albumId });
 }
 
 export async function createAlbum(title: string, ids: string[] = []) {

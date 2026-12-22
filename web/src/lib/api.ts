@@ -861,8 +861,9 @@ export const api = {
 		call<{ asset: CatalogAsset }>(`/api/assets/${id}/trim`, { method: 'PUT', body: JSON.stringify({ start, end }) }),
 	revertTrim: (id: string) => call<{ asset: CatalogAsset }>(`/api/assets/${id}/trim`, { method: 'DELETE' }),
 	/** Turns a video a quarter turn (database only; playing and exports apply it). */
-	rotateVideo: (id: string, clockwise: boolean) =>
-		call<{ asset: CatalogAsset }>(`/api/assets/${id}/rotate`, { method: 'POST', body: JSON.stringify({ clockwise }) }),
+	/** Sets a video's rotation: quarter turns clockwise from how it was filmed (0–3). */
+	rotateVideo: (id: string, turns: number) =>
+		call<{ asset: CatalogAsset }>(`/api/assets/${id}/rotate`, { method: 'POST', body: JSON.stringify({ turns }) }),
 	/** Save as New: a trimmed copy in the uploads folder, as a new video. */
 	trimCopy: (id: string, start: number, end: number) =>
 		call<{ asset: CatalogAsset }>(`/api/assets/${id}/trim/copy`, { method: 'POST', body: JSON.stringify({ start, end }) }),

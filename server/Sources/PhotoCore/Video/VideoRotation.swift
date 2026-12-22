@@ -15,12 +15,23 @@ public final class VideoRotationService: Sendable {
     /// Turns a video a quarter turn; a full turn removes the rotation. Returns the new turns (0–3).
     @discardableResult
     public func rotate(id: String, clockwise: Bool) throws -> Int {
+        try turn(id: id) { ($0 + (clockwise ? 1 : 3)) % 4 }
+    }
+
+    /// Sets a video's quarter turns clockwise (0: as filmed). The same however often it is asked, so an
+    /// app that never got the answer can ask again.
+    @discardableResult
+    public func set(id: String, turns: Int) throws -> Int {
+        try turn(id: id) { _ in ((turns % 4) + 4) % 4 }
+    }
+
+    private func turn(id: String, _ change: (Int) -> Int) throws -> Int {
         try db.writer.write { d in
             guard try String.fetchOne(d, sql: "SELECT kind FROM asset WHERE id = ?", arguments: [id]) == "video" else {
                 throw TrimError.notAVideo
             }
             let now = try Int.fetchOne(d, sql: "SELECT turns FROM video_rotation WHERE assetId = ?", arguments: [id]) ?? 0
-            let next = ((now + (clockwise ? 1 : 3)) % 4)
+            let next = change(now)
             if next == 0 {
                 try d.execute(sql: "DELETE FROM video_rotation WHERE assetId = ?", arguments: [id])
             } else {

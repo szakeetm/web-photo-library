@@ -92,7 +92,8 @@ editor shot is older: the Simulator has no WebGPU).
 - **Works offline.** The catalog lives on the device and syncs in small deltas; viewed photos are
   cached, and albums or folders can be downloaded. Search answers from the device at once (text in
   photos included), then adds what only the server knows. Maps
-  already looked at and photo details open the same way. After a deploy the app offers to update.
+  already looked at and photo details open the same way. Favourites, archiving, rotating, deleting
+  and album changes are kept on the device until the server confirms them. After a deploy the app offers to update.
 - **Local mode.** In a browser on the server's Mac nothing is cached, originals are read directly
   and items can be revealed in the Finder.
 - **Big libraries.** Built for ~100k photos: incremental sync, only visible thumbnails drawn,

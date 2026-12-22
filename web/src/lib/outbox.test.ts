@@ -39,7 +39,7 @@ describe('coalescing waiting changes', () => {
 
 	it('leaves the change being sent alone', () => {
 		const first = coalesce([], { kind: 'fav', ids: ['a'], value: true }, 1);
-		const list = coalesce(first, { kind: 'fav', ids: ['a'], value: false }, 2, 1);
+		const list = coalesce(first, { kind: 'fav', ids: ['a'], value: false }, 2, new Set([1]));
 		expect(list).toHaveLength(2);
 	});
 });
@@ -125,7 +125,42 @@ describe('waiting rotations', () => {
 
 	it('the one being sent is not changed: a new turn waits after it', () => {
 		const first = coalesce([], { kind: 'rotate', ids: ['a'], turns: 1 }, 1);
-		const list = coalesce(first, { kind: 'rotate', ids: ['a'], turns: 1 }, 2, 1);
+		const list = coalesce(first, { kind: 'rotate', ids: ['a'], turns: 1 }, 2, new Set([1]));
 		expect(list.map((e) => (e as { turns: number }).turns)).toEqual([1, 1]);
+	});
+});
+
+describe('changes sent at once', () => {
+	it('are kept until the server confirms them, and wait when it was not reached', async () => {
+		let stored: Entry[] = [];
+		await outbox.load({ get: async () => [], put: async (l) => void (stored = l) });
+		const n = outbox.begin({ kind: 'fav', ids: ['a'], value: true });
+		await Promise.resolve();
+		expect(stored).toMatchObject([{ kind: 'fav', ids: ['a'] }]);
+		expect(outbox.count).toBe(0); // not said to be waiting
+		await outbox.done(n);
+		expect(stored).toEqual([]);
+
+		const a = outbox.begin({ kind: 'fav', ids: ['a'], value: true });
+		const b = outbox.begin({ kind: 'fav', ids: ['a'], value: false });
+		expect(outbox.blocked(b)).toBe(false);
+		outbox.release(a);
+		expect(outbox.count).toBe(1);
+		expect(outbox.blocked(b)).toBe(true); // the older one goes first, so the newer value wins
+		outbox.release(b);
+		const sent: unknown[] = [];
+		await outbox.flush(async (op) => void sent.push((op as { value: boolean }).value), () => false, () => {});
+		expect(sent).toEqual([true, false]);
+		expect(stored).toEqual([]);
+	});
+
+	it('a rotation that may have arrived keeps its goal: a new turn waits after it', async () => {
+		const n = outbox.begin({ kind: 'rotate', ids: ['a'], turns: 1 });
+		await outbox.setGoal(n, 1);
+		outbox.release(n);
+		await outbox.add({ kind: 'rotate', ids: ['a'], turns: 1 });
+		expect(outbox.entries).toMatchObject([{ turns: 1, goal: 1 }, { turns: 1 }]);
+		expect(outbox.goal(n)).toBe(1);
+		await outbox.flush(async () => {}, () => false, () => {});
 	});
 });

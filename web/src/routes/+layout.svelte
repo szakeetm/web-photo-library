@@ -380,7 +380,7 @@
 				{/if}
 			</div>
 		{:else if outbox.count}
-			<div class="banner offline" role="status">Uploading {changes(outbox.count)} made offline…</div>
+			<div class="banner offline" role="status">Uploading {changes(outbox.count)} kept on this device…</div>
 		{:else if app.error}
 			<div class="banner">Can't reach the server: {app.error}</div>
 		{/if}

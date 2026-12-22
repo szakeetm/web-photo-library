@@ -148,11 +148,16 @@ extension APIRoutes {
         }
         // Rotations (database only; playing, posters and exports apply them)
         let rotations = VideoRotationService(db: services.db)
-        struct RotateBody: Decodable { let clockwise: Bool }
+        // `turns`: the rotation wanted (0–3 from how it was filmed); `clockwise`: one more quarter turn.
+        struct RotateBody: Decodable { let turns: Int?; let clockwise: Bool? }
         api.post("assets/:id/rotate") { req, ctx in
-            guard let id = validId(ctx), let body = try? await req.decode(as: RotateBody.self, context: ctx) else { throw HTTPError(.badRequest) }
+            guard let id = validId(ctx), let body = try? await req.decode(as: RotateBody.self, context: ctx),
+                  body.turns != nil || body.clockwise != nil else { throw HTTPError(.badRequest) }
             return try await trimCall {
-                try await offCooperativePool { try rotations.rotate(id: id, clockwise: body.clockwise) }
+                _ = try await offCooperativePool {
+                    if let turns = body.turns { return try rotations.set(id: id, turns: turns) }
+                    return try rotations.rotate(id: id, clockwise: body.clockwise ?? true)
+                }
                 guard let a = try services.catalog.catalogAsset(id: id) else { throw HTTPError(.notFound) }
                 return try json(TrimmedAsset(asset: a))
             }
