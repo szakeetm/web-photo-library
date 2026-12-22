@@ -1,7 +1,10 @@
 {
 	"extends": "$app/tsconfig",
 	"compilerOptions": {
-		"strict": true
+		"strict": true,
+		// as in $app/tsconfig, but relative to this folder: the deploy checkout shares node_modules (where
+		// that file is) with the main one, whose route types it would look for
+		"rootDirs": [".", "./.svelte-kit/types"]
 	},
 	"include": ["src", "vite.config.ts"]
 }
