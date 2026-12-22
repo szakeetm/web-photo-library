@@ -200,4 +200,45 @@ import GRDB
         e.runner.waitUntilIdle()
         #expect(FileManager.default.fileExists(atPath: u.path))
     }
+
+    /// Analysis of a big library takes hours: a scan for new photos doesn't wait for it.
+    @Test func otherJobsGoBeforeWaitingAnalysis() throws {
+        let e = try env()
+        e.runner.pauseForTesting()
+        let ids = [e.runner.enqueue(.objects), e.runner.enqueue(.liveAnalysis), e.runner.enqueue(.purgeMissing), e.runner.enqueue(.detectChanges)]
+        e.runner.resumeForTesting()
+        e.runner.waitUntilIdle()
+        let started = try ids.map { try #require(e.runner.job(id: $0)?.startedAt) }
+        #expect(started[2] <= started[3] && started[3] <= started[0] && started[0] <= started[1])
+        #expect(ids.allSatisfy { e.runner.job(id: $0)?.state == "done" })
+    }
+
+    @Test func runningAnalysisMakesWayAndCarriesOn() throws {
+        let db = try AppDatabase.inMemory(), settings = SettingsStore(db: db)
+        // videos without a file: nothing for Vision to do
+        try db.writer.write { d in
+            for i in 0..<3 {
+                var a = Asset.placeholder(id: "v\(i)")
+                a.kind = "video"
+                try a.insert(d)
+            }
+        }
+        let store = DerivativeStore(cacheDir: Fixtures.tempDir())
+        // the job asks for the store once, as it starts: another job is queued right then
+        nonisolated(unsafe) var runner: JobRunner!
+        nonisolated(unsafe) var asked = false
+        runner = JobRunner(db: db, settings: settings, derivatives: {
+            if !asked { asked = true; runner.enqueue(.purgeMissing) }
+            return store
+        })
+        runner.enqueue(.objects)
+        runner.waitUntilIdle()
+        let jobs = Array(runner.recent().reversed())   // as queued; times are kept to the millisecond
+        let started = jobs.compactMap(\.startedAt)
+        #expect(started.count == 3 && started == started.sorted())
+        #expect(jobs.map(\.kind) == ["objects", "purge-missing", "objects"])
+        #expect(jobs.allSatisfy { $0.state == "done" })
+        #expect(jobs.first?.message?.contains("3 to go") == true)
+        #expect(jobs.last?.message?.hasPrefix("3 photos") == true && jobs.last?.message?.contains("to go") == false)
+    }
 }

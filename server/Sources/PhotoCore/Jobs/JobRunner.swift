@@ -14,12 +14,16 @@ public enum JobKind: String, Sendable, CaseIterable {
     /// Analyse photos not done yet: text in them (OCR) and duplicate fingerprints. (Named from when
     /// it also recognised objects.)
     case objects
-    /// Sort Live Photos by what their clips show (Apple Vision). Works in batches and queues itself
-    /// again, so scans and other jobs get their turn in between.
+    /// Sort Live Photos by what their clips show (Apple Vision).
     case liveAnalysis = "live-analysis"
+
+    /// Goes through the photos one by one, for hours in a new library. Other jobs (a scan for new photos…)
+    /// go first: a waiting analysis lets them past, a running one stops at its next photo when one is
+    /// waiting and queues itself again. What it did is stored per photo, so it carries on from there.
+    public var isAnalysis: Bool { self == .faces || self == .objects || self == .liveAnalysis }
 }
 
-/// Runs library jobs one at a time on a background queue; state is persisted in the `job` table.
+/// Runs library jobs one at a time on a background queue (analysis after the others); state is persisted in the `job` table.
 public final class JobRunner: @unchecked Sendable {
     let db: AppDatabase
     let settings: SettingsStore
@@ -35,6 +39,8 @@ public final class JobRunner: @unchecked Sendable {
     private let group = DispatchGroup()
     private let lock = NSLock()
     private var cancelled = Set<Int64>()
+    /// Jobs queued and not started yet, oldest first.
+    private var waiting: [(id: Int64, kind: JobKind)] = []
     /// Scans queued by the watcher (new files still being written wait for the next scan).
     private var watcherScans = Set<Int64>()
     /// Held by the running job (and by `whileNoJobRuns`, `pauseForTesting`).
@@ -86,16 +92,41 @@ public final class JobRunner: @unchecked Sendable {
                          message: nil, error: nil, startedAt: nil, endedAt: nil, target: kind == .detectChanges ? target : nil)
         try? db.writer.write { try row.insert($0) }
         let id = row.id ?? 0
-        if watched { lock.lock(); watcherScans.insert(id); lock.unlock() }
+        lock.lock()
+        if watched { watcherScans.insert(id) }
+        waiting.append((id, kind))
+        lock.unlock()
         group.enter()
         queue.async { [self] in
             // held for the whole job: `whileNoJobRuns` can then keep jobs from starting
             gate.wait()
-            run(id: id, kind: kind)
+            // not necessarily the job queued here: analysis lets the others past
+            if let next = takeNext() { run(id: next.id, kind: next.kind) }
             gate.signal()
             group.leave()
         }
         return id
+    }
+
+    /// The job to run now: the oldest one waiting that isn't analysis, else the oldest.
+    private func takeNext() -> (id: Int64, kind: JobKind)? {
+        lock.lock(); defer { lock.unlock() }
+        guard !waiting.isEmpty else { return nil }
+        return waiting.remove(at: waiting.firstIndex { !$0.kind.isAnalysis } ?? 0)
+    }
+
+    /// Whether the running analysis should make way. Once true it stays so until that analysis ends.
+    private func othersWait() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return waiting.contains { !$0.kind.isAnalysis }
+    }
+
+    /// Queues an analysis that stopped early again, unless one is waiting already.
+    private func continueLater(_ kind: JobKind) {
+        lock.lock()
+        let queued = waiting.contains { $0.kind == kind }
+        lock.unlock()
+        if !queued { enqueue(kind) }
     }
 
     public func cancel(id: Int64) {
@@ -460,12 +491,15 @@ public final class JobRunner: @unchecked Sendable {
             let remote = (try? db.writer.read { try MotionRow.filter(keys: chunk).fetchAll($0) })?
                 .filter { RemoteSources.isRemote($0.root) && !liveLeftOut.roots.contains($0.root) }.map(\.assetId) ?? []
             guard !remote.isEmpty else { return g }
-            fetchQueue.async(group: g) { catalog.originals.prefetch(ids: [], motionIds: remote, isCancelled: isCancelled) }
+            fetchQueue.async(group: g) { [self] in
+                catalog.originals.prefetch(ids: [], motionIds: remote, isCancelled: { isCancelled() || self.othersWait() })
+            }
             return g
         }
         var next = chunks.first.map(fetch)
         defer { next?.wait() }   // never leave a download running behind the job
-        for (i, chunk) in chunks.enumerated() {
+        var seen = 0   // of `all`, in order
+        pass: for (i, chunk) in chunks.enumerated() {
             if isCancelled() { break }
             if let g = next, g.wait(timeout: .now()) == .timedOut {
                 update(id) { $0.detail = "Fetching Live Photo clips from the remote source" }
@@ -474,7 +508,9 @@ public final class JobRunner: @unchecked Sendable {
             }
             next = i + 1 < chunks.count ? fetch(chunks[i + 1]) : nil
             for assetId in chunk {
-                if isCancelled() { break }
+                // (checked before a missing clip counts as away: making way also stops the download)
+                if isCancelled() || othersWait() { break pass }
+                seen += 1
                 if leftOut(assetId) { notHad += 1; continue }
                 InteractiveWork.yield()
                 autoreleasepool {
@@ -498,16 +534,16 @@ public final class JobRunner: @unchecked Sendable {
             }
         }
         if isCancelled() { throw ScanError.cancelled }
-        let left = all.dropFirst(ids.count).filter { !leftOut($0) }.count
+        let left = all.dropFirst(seen).filter { !leftOut($0) }.count
         if left > 0 {
             // the rest after whatever else is waiting (a scan, faces…)
             passOver = false
-            if !active().contains(where: { $0.kind == JobKind.liveAnalysis.rawValue && $0.state == "queued" }) { enqueue(.liveAnalysis) }
+            continueLater(.liveAnalysis)
         }
         var msg = "\(done) Live Photo\(done == 1 ? "" : "s") analysed"
         if failed > 0 { msg += ", \(failed) clip\(failed == 1 ? "" : "s") couldn't be read" }
         if notHad > 0 { msg += ", \(notHad) not available now (tried again after the next scan)" }
-        if left > 0 { msg += "; \(left) to go (continues after other jobs)" }
+        if left > 0 { msg += Self.toGo(left) }
         return msg
     }
 
@@ -546,10 +582,12 @@ public final class JobRunner: @unchecked Sendable {
         let report = progressReporter(id, phase: "analyse")
         let counter = Counter()
         let withText = Counter()
+        var seen = 0
         // One at a time: Vision schedules the work on the Neural Engine itself, and calling it from
         // several worker threads at once can deadlock inside Vision.
         for assetId in ids {
-            if isCancelled() { break }
+            if isCancelled() || othersWait() { break }
+            seen += 1
             InteractiveWork.yield()
             autoreleasepool {
                 let done = (try? db.writer.read { d in
@@ -593,9 +631,14 @@ public final class JobRunner: @unchecked Sendable {
         }
         if isCancelled() { throw ScanError.cancelled }
         // search covers the text, duplicates the fingerprints: let them rebuild
-        try db.writer.write { try ChangeLog.record($0, entity: "objects", id: "*", op: "upsert") }
-        return "\(ids.count) photos and videos looked at: text found in \(withText.current)"
+        if seen > 0 || ids.isEmpty { try db.writer.write { try ChangeLog.record($0, entity: "objects", id: "*", op: "upsert") } }
+        let msg = "\(seen) photos and videos looked at: text found in \(withText.current)"
+        guard seen < ids.count else { return msg }
+        continueLater(.objects)
+        return msg + Self.toGo(ids.count - seen)
     }
+
+    private static func toGo(_ n: Int) -> String { "; \(n) to go (continues after other jobs)" }
 
     /// Photos between refreshes of the people's centres during a faces scan.
     static let centroidRefresh = 250
@@ -617,6 +660,11 @@ public final class JobRunner: @unchecked Sendable {
         for (i, assetId) in ids.enumerated() {
             InteractiveWork.yield()
             if isCancelled() { throw ScanError.cancelled }
+            if othersWait() {
+                // new faces have joined the people they match; unnamed groups are made at the end
+                continueLater(.faces)
+                return "\(i) photos scanned, \(found) faces found" + Self.toGo(ids.count - i)
+            }
             if i > 0 && i % Self.centroidRefresh == 0 { centroids = try faces.centroids() }
             autoreleasepool {
                 do {
