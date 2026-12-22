@@ -28,8 +28,9 @@ export interface PinRecord {
 	/** Set for a folder download (photos of the folder and all its subfolders). */
 	folder?: { root: import('./api.ts').RootName; relPath: string };
 	/** Set for the recent photos download (pin id RECENT_PIN): the photos taken in the last `months`,
-	 *  with `videos` also videos and Live Photo motion. */
-	recent?: { months: number; videos: boolean };
+	 *  with `videos` also videos, with `motion` Live Photo motion (absent: chosen when both were one
+	 *  setting, so as `videos`). */
+	recent?: { months: number; videos: boolean; motion?: boolean };
 	title: string;
 	state: 'downloading' | 'done';
 	total: number;

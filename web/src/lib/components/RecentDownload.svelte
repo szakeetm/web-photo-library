@@ -1,14 +1,14 @@
 <script lang="ts">
 	// Settings → This device → Offline: keep the photos of the last 1, 3, 6 or 12 months downloaded,
-	// optionally with their videos. Photos that get older than that are let go, unless a downloaded
+	// optionally with their videos and with their Live Photo motion. Photos that get older than that are let go, unless a downloaded
 	// album or folder also has them.
 	import { app } from '#lib/state.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
-	import { confirmDownload, pins, pinStatus, recentAssets, RECENT_MONTHS } from '#lib/pins.svelte.ts';
+	import { confirmDownload, pins, pinStatus, recentExtras, recentAssets, RECENT_MONTHS } from '#lib/pins.svelte.ts';
 
 	const rec = $derived(pins.recent);
 	const months = $derived(rec?.recent?.months ?? 0);
-	const videos = $derived(rec?.recent?.videos ?? false);
+	const extras = $derived(rec?.recent ? recentExtras(rec.recent) : { videos: false, motion: false });
 	// what the current (or, when off, the smallest) window holds, for the description
 	const inWindow = $derived(months ? recentAssets(app.index.library, months) : []);
 	const videoCount = $derived(inWindow.filter((a) => a.dur != null).length);
@@ -23,11 +23,11 @@
 				return;
 			}
 		}
-		await pins.setRecent(m || null, videos);
+		await pins.setRecent(m || null, extras);
 	}
 
-	async function toggleVideos(e: Event) {
-		await pins.setRecent(months, (e.currentTarget as HTMLInputElement).checked);
+	async function toggle(which: 'videos' | 'motion', e: Event) {
+		await pins.setRecent(months, { ...extras, [which]: (e.currentTarget as HTMLInputElement).checked });
 	}
 </script>
 
@@ -40,7 +40,7 @@
 		</div>
 		{#if rec}
 			<div class="muted small">
-				{inWindow.length.toLocaleString()} photos{videos && videoCount ? `, ${videoCount.toLocaleString()} of them videos` : ''} · {pinStatus(rec, net.online)}
+				{inWindow.length.toLocaleString()} photos{extras.videos && videoCount ? `, ${videoCount.toLocaleString()} of them videos` : ''} · {pinStatus(rec, net.online)}
 			</div>
 		{/if}
 	</div>
@@ -53,11 +53,23 @@
 	<div class="label">
 		<div>Include videos</div>
 		<div class="muted small">
-			Also keep the videos and Live Photo motion of those photos, so they play offline. Videos can take a lot of space.
+			Also keep the videos of that period, so they play offline.
 		</div>
 	</div>
 	<label class="switch">
-		<input type="checkbox" disabled={!rec} checked={videos} onchange={toggleVideos} />
+		<input type="checkbox" disabled={!rec} checked={extras.videos} onchange={(e) => toggle('videos', e)} />
+		<span>On</span>
+	</label>
+</div>
+<div class="row" class:unavailable={!rec}>
+	<div class="label">
+		<div>Include Live Photo motion</div>
+		<div class="muted small">
+			Also keep the moving part of Live Photos, so they play offline. Often takes several times the space of the photos.
+		</div>
+	</div>
+	<label class="switch">
+		<input type="checkbox" disabled={!rec} checked={extras.motion} onchange={(e) => toggle('motion', e)} />
 		<span>On</span>
 	</label>
 </div>

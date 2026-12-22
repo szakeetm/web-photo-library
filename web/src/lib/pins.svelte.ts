@@ -46,15 +46,23 @@ export function recentAssets(library: CatalogAsset[], months: number, now = new 
 	return library.filter((a) => Date.parse(a.t) >= cutoff).sort((a, b) => Date.parse(b.t) - Date.parse(a.t));
 }
 
-/** What recent photos keep: thumbnails and previews; with `videos`, the playable video and the Live
- *  Photo motion (all of the newest photos first, so the newest are offline soonest). */
-export function recentImageUrls(assets: CatalogAsset[], fmt: ImageFmt, videos: boolean): string[] {
+/** Which extras of the recent photos are kept. */
+export interface RecentExtras {
+	videos: boolean;
+	/** Live Photo motion */
+	motion: boolean;
+}
+export const recentExtras = (r: NonNullable<PinRecord['recent']>): RecentExtras => ({ videos: r.videos, motion: r.motion ?? r.videos });
+
+/** What recent photos keep: thumbnails and previews; with `videos` the playable videos, with `motion`
+ *  the Live Photo motion (all of the newest photos first, so the newest are offline soonest). */
+export function recentImageUrls(assets: CatalogAsset[], fmt: ImageFmt, { videos, motion }: RecentExtras): string[] {
 	const out = imageUrls(assets.map((a) => a.id), new Map(assets.map((a) => [a.id, a])), fmt);
-	if (videos)
-		for (const a of assets) {
-			if (a.dur != null) out.push(videoUrl(a.id));
-			else if (a.live) out.push(motionKey(a.id));
-		}
+	for (const a of assets) {
+		if (a.dur != null) {
+			if (videos) out.push(videoUrl(a.id));
+		} else if (a.live && motion) out.push(motionKey(a.id));
+	}
 	return out;
 }
 
@@ -151,17 +159,20 @@ class Pins {
 		return this.records[RECENT_PIN];
 	}
 
-	/** Keeps the photos of the last `months` on this device (with `videos`, videos and Live Photo
-	 *  motion too); null turns it off. */
-	async setRecent(months: number | null, videos: boolean) {
+	/** Keeps the photos of the last `months` on this device (with the extras chosen);
+	 *  null turns it off. */
+	async setRecent(months: number | null, { videos, motion }: RecentExtras) {
 		if (months == null) return this.remove(RECENT_PIN);
 		const prev = this.recent;
-		if (prev?.recent?.months === months && prev.recent.videos === videos) return;
+		if (prev?.recent?.months === months) {
+			const had = recentExtras(prev.recent);
+			if (had.videos === videos && had.motion === motion) return;
+		}
 		navigator.storage?.persist?.().catch(() => {});
 		await this.save({
 			albumId: RECENT_PIN,
 			title: 'Recent photos',
-			recent: { months, videos },
+			recent: { months, videos, motion },
 			state: 'downloading',
 			total: 0,
 			done: 0,
@@ -333,8 +344,8 @@ class Pins {
 	/** What a download currently covers; null when its album or folder no longer exists. */
 	private resolve(rec: PinRecord): { pinId: number; title: string; urls: string[] } | null {
 		if (rec.recent) {
-			const { months, videos } = rec.recent;
-			return { pinId: RECENT_PIN, title: rec.title, urls: recentImageUrls(recentAssets(app.index.library, months), app.fmt, videos) };
+			const { months } = rec.recent;
+			return { pinId: RECENT_PIN, title: rec.title, urls: recentImageUrls(recentAssets(app.index.library, months), app.fmt, recentExtras(rec.recent)) };
 		}
 		if (rec.folder) {
 			const { root, relPath } = rec.folder;

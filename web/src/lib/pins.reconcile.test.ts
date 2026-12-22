@@ -86,7 +86,7 @@ describe('reconciling downloads', () => {
 });
 
 describe('recent photos', async () => {
-	const { recentAssets, recentImageUrls, recentCutoff } = await import('./pins.svelte');
+	const { recentAssets, recentImageUrls, recentCutoff, recentExtras } = await import('./pins.svelte');
 	const now = new Date('2026-12-17T12:00:00');
 	const asset = (id: string, t: string, extra = {}) => ({ id, t, ev: 0, folders: [], ...extra }) as never;
 	const lib = [asset('old', '2026-06-01T10:00:00Z'), asset('new', '2026-12-10T10:00:00Z'), asset('mid', '2026-10-01T10:00:00Z', { dur: 5 }), asset('live', '2026-12-01T10:00:00Z', { live: true })];
@@ -100,8 +100,15 @@ describe('recent photos', async () => {
 
 	it('adds videos and Live Photo motion only when asked', () => {
 		const assets = recentAssets(lib, 3, now);
-		expect(recentImageUrls(assets, 'jpeg', false).some((u) => u.includes('/video') || u.endsWith('/motion'))).toBe(false);
-		const withVideos = recentImageUrls(assets, 'jpeg', true);
+		expect(recentImageUrls(assets, 'jpeg', { videos: false, motion: false }).some((u) => u.includes('/video') || u.endsWith('/motion'))).toBe(false);
+		const withVideos = recentImageUrls(assets, 'jpeg', { videos: true, motion: true });
+		const some = (x: { videos: boolean; motion: boolean }, end: RegExp) => recentImageUrls(assets, 'jpeg', x).some((u) => end.test(u));
+		expect(some({ videos: true, motion: false }, /\/motion$/)).toBe(false);
+		expect(some({ videos: true, motion: false }, /\/video/)).toBe(true);
+		expect(some({ videos: false, motion: true }, /\/video/)).toBe(false);
+		expect(some({ videos: false, motion: true }, /\/motion$/)).toBe(true);
+		// chosen when both were one setting
+		expect(recentExtras({ months: 1, videos: true })).toEqual({ videos: true, motion: true });
 		expect(withVideos.filter((u) => u.startsWith('/api/assets/mid/video'))).toHaveLength(1);
 		expect(withVideos).toContain('/api/assets/live/motion');
 		expect(withVideos.some((u) => u.startsWith('/api/assets/new/'))).toBe(false);
