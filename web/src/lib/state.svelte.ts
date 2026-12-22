@@ -13,6 +13,7 @@ export { mayChange, isChanging, queued, changesSettled, reportError, pendingOps,
 import { loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
 import { db, type CatalogMeta } from './db';
 import { openOutboxStore } from './outboxStore';
+import { keepBlock } from './libraryBlock';
 import { emptyRecipe, isIdentity, normalize, sameRecipe, type Recipe } from './editor/recipe';
 import { rotateClockwise, rotateCounterClockwise } from './editor/geometry';
 
@@ -173,6 +174,7 @@ class AppState {
 			this.people = replica.people;
 			this.places = replica.places;
 			this.loaded = true;
+			keepBlock();
 		}
 		return { synced: this.reload(true) };
 	}
@@ -272,6 +274,7 @@ class AppState {
 				await saveSnapshot(snap).catch(() => {});
 			}
 			this.error = null;
+			keepBlock();
 			this.loadTrash();
 			for (const fn of afterSync) fn();
 		} catch (e) {

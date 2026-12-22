@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { CatalogAsset, CatalogSnapshot } from './api';
-import { db, imagesDb, resetDbForTests } from './db';
+import { blockDb, db, imagesDb, resetDbForTests } from './db';
+import { blockDue, buildBlock, readBlock } from './libraryBlock';
 import { cacheAndPin, cachedImage, cacheTotals, chooseEvictions, clearImages, deleteImages, evictToLimit, imageKey, isCacheableImage, recordImage, releasePins, storeImage, summarize } from './imageCache';
 import { loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
 
@@ -20,7 +21,7 @@ const asset = (id: string, ev = 0, fav = false): CatalogAsset => ({
 
 beforeEach(async () => {
 	await resetDbForTests();
-	for (const name of ['photos', 'photos-images'])
+	for (const name of ['photos', 'photos-images', 'photos-block'])
 		await new Promise((r) => {
 			const req = indexedDB.deleteDatabase(name);
 			req.onsuccess = req.onerror = r;
@@ -59,6 +60,35 @@ describe('replica', () => {
 		expect(r?.assets.map((a) => [a.id, a.ev]).sort()).toEqual([['a', 1], ['c', 0]]);
 		expect(r?.albums).toEqual([]);
 		expect(r?.people[0].name).toBe('Anna'); // lists left out of a delta are kept
+	});
+
+	it('reads the photo list from the single block, with what changed since', async () => {
+		await saveSnapshot(snap);
+		expect(await blockDue(1)).toBe(true);
+		expect(await buildBlock()).toBe(true);
+		expect(await blockDue(1)).toBe(false);
+		const read = async () => (await loadReplica(3))!.assets.map((a) => [a.id, a.ev]).sort();
+		const meta = async () => (await loadReplica(3))!.meta;
+		expect((await readBlock(await meta()))?.map((a) => a.id)).toEqual(['a', 'b']);
+		const delta = (seq: number, assets: CatalogAsset[], deleted: string[] = []) =>
+			saveDelta({ format: 3, catalogId: 'c1', seq, reset: false, assets, deleted, albums: [], deletedAlbums: [] }, []);
+		await delta(12, [asset('a', 1), asset('c')], ['b']);
+		await delta(13, []); // nothing about photos: the block still counts
+		expect((await readBlock(await meta()))?.map((a) => [a.id, a.ev]).sort()).toEqual([['a', 1], ['c', 0]]);
+		expect(await read()).toEqual([['a', 1], ['c', 0]]);
+		// a write the block wasn't told of (an older app version), or another block: the records are read
+		await (await db()).put('meta', { ...(await meta()), seq: 14 }, 'catalog');
+		expect(await readBlock(await meta())).toBeNull();
+		expect(await read()).toEqual([['a', 1], ['c', 0]]);
+		await buildBlock();
+		expect(await readBlock(await meta())).toHaveLength(2);
+		await (await blockDb()).put('block', { id: 'other', assets: [] }, 'library');
+		expect(await readBlock(await meta())).toBeNull();
+		expect(await read()).toHaveLength(2);
+		// a new full download makes the old block useless
+		await buildBlock();
+		await saveSnapshot(snap);
+		expect(await readBlock(await meta())).toBeNull();
 	});
 
 	it('merges changed and deleted albums', () => {

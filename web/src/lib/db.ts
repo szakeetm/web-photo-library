@@ -105,10 +105,32 @@ export function imagesDb(): Promise<ImagesDB> {
 	return imagesPromise;
 }
 
+/** The photo list once more as a single record (see libraryBlock.ts): one read instead of one per
+ *  photo. A database of its own, so writing it doesn't hold up saving changes. */
+export interface BlockSchema extends DBSchema {
+	block: { key: string; value: { id: string; assets: CatalogAsset[] } };
+}
+
+let blockPromise: Promise<IDBPDatabase<BlockSchema>> | undefined;
+
+export function blockDb(): Promise<IDBPDatabase<BlockSchema>> {
+	blockPromise ??= openDB<BlockSchema>('photos-block', 1, {
+		upgrade(d) {
+			d.createObjectStore('block');
+		},
+		blocking() {
+			const open = blockPromise;
+			blockPromise = undefined;
+			open?.then((d) => d.close());
+		}
+	});
+	return blockPromise;
+}
+
 /** Tests: forget the open connections (fake-indexeddb is reset between tests). */
 export async function resetDbForTests() {
-	const open = [dbPromise, imagesPromise];
-	dbPromise = imagesPromise = undefined;
+	const open = [dbPromise, imagesPromise, blockPromise];
+	dbPromise = imagesPromise = blockPromise = undefined;
 	for (const p of open) (await p)?.close();
 }
 

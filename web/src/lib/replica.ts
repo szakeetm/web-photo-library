@@ -1,6 +1,7 @@
 // Offline copy of the catalog: a full snapshot once, then small deltas.
 import type { CatalogAsset, CatalogAlbum, CatalogDelta, CatalogPerson, CatalogPlace, CatalogSnapshot, FolderNode } from './api';
 import { db, type CatalogMeta } from './db';
+import { BLOCK_FOR, readBlock, stampAfter, type BlockStamp } from './libraryBlock';
 
 export interface Replica {
 	meta: CatalogMeta;
@@ -17,7 +18,7 @@ export async function loadReplica(format: number): Promise<Replica | null> {
 	const meta = (await d.get('meta', 'catalog')) as CatalogMeta | undefined;
 	if (!meta || meta.format !== format) return null;
 	const [assets, folders, albums, people, places] = await Promise.all([
-		d.getAll('assets'),
+		readBlock(meta).catch(() => null).then((a) => a ?? d.getAll('assets')),
 		d.get('meta', 'folders') as Promise<FolderNode[] | undefined>,
 		d.get('meta', 'albums') as Promise<CatalogAlbum[] | undefined>,
 		d.get('meta', 'people') as Promise<CatalogPerson[] | undefined>,
@@ -33,6 +34,7 @@ export async function saveSnapshot(snap: CatalogSnapshot) {
 	await assets.clear();
 	for (const a of snap.assets) assets.put(a);
 	const meta = tx.objectStore('meta');
+	meta.delete(BLOCK_FOR);
 	meta.put(snap.folders, 'folders');
 	meta.put(snap.albums, 'albums');
 	meta.put(snap.people, 'people');
@@ -49,6 +51,13 @@ export async function saveDelta(delta: CatalogDelta, albums: CatalogAlbum[]) {
 	for (const a of delta.assets) assets.put(a);
 	for (const id of delta.deleted) assets.delete(id);
 	const meta = tx.objectStore('meta');
+	const stamp = stampAfter(
+		(await meta.get(BLOCK_FOR)) as BlockStamp | undefined,
+		(await meta.get('catalog')) as CatalogMeta | undefined,
+		delta
+	);
+	if (stamp) meta.put(stamp, BLOCK_FOR);
+	else meta.delete(BLOCK_FOR);
 	if (delta.folders) meta.put(delta.folders, 'folders');
 	if (delta.albums?.length || delta.deletedAlbums?.length) meta.put(albums, 'albums');
 	if (delta.people) meta.put(delta.people, 'people');

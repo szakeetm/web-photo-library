@@ -96,7 +96,7 @@ editor shot is older: the Simulator has no WebGPU).
   and album changes are kept on the device until the server confirms them. After a deploy the app offers to update.
 - **Local mode.** In a browser on the server's Mac nothing is cached, originals are read directly
   and items can be revealed in the Finder.
-- **Big libraries.** Built for ~100k photos: incremental sync, only visible thumbnails drawn,
+- **Big libraries.** Built for ~100k photos: incremental sync, the photo list read in one piece at launch, only visible thumbnails drawn,
   resumable scans, and background work pauses while you browse.
 - **Backup** of the database and uploads to any rclone destination, daily by default and verified
   after each run ([format](docs/backup-format.md)).
