@@ -193,25 +193,39 @@ async function pinExisting(key: string, albumId: number): Promise<number | null>
 	return existing.bytes;
 }
 
-/** Removes `albumId` from every image except those in `keep`; returns the keys it was removed from. */
-export async function releasePins(albumId: number, keep: Set<string> = new Set()): Promise<string[]> {
+/** The images a download holds, with their sizes. One read that locks nothing: while a write to these
+ *  stores runs, no thumbnail can be read (walking them all in one kept a launch blurred for seconds). */
+export async function pinnedBy(albumId: number): Promise<Map<string, number>> {
+	const all = await (await imagesDb()).getAll('images');
+	return new Map(all.filter((e) => e.pins.includes(albumId)).map((e) => [e.url, e.bytes]));
+}
+
+/** Removes `albumId` from these images; returns the ones it was removed from. */
+export async function unpin(albumId: number, keys: string[]): Promise<string[]> {
+	const out: string[] = [];
 	const d = await imagesDb();
-	const tx = d.transaction(['images', 'meta', 'blobs'], 'readwrite');
-	const totals = await loadTotals(tx);
-	const changes: [ImageEntry, ImageEntry][] = [];
-	let cursor = await tx.objectStore('images').openCursor();
-	while (cursor) {
-		const e = cursor.value;
-		if (e.pins.includes(albumId) && !keep.has(e.url)) {
+	// in batches, so thumbnails can be read in between
+	for (let i = 0; i < keys.length; i += 200) {
+		const tx = d.transaction(['images', 'meta', 'blobs'], 'readwrite');
+		const store = tx.objectStore('images');
+		const totals = await loadTotals(tx);
+		const changes: [ImageEntry, ImageEntry][] = [];
+		for (const e of await Promise.all(keys.slice(i, i + 200).map((k) => store.get(k)))) {
+			if (!e?.pins.includes(albumId)) continue;
 			const next = { ...e, pins: e.pins.filter((p) => p !== albumId) };
-			cursor.update(next);
+			store.put(next);
 			changes.push([e, next]);
+			out.push(e.url);
 		}
-		cursor = await cursor.continue();
+		await saveTotals(tx, totals, changes);
+		await tx.done;
 	}
-	await saveTotals(tx, totals, changes);
-	await tx.done;
-	return changes.map(([e]) => e.url);
+	return out;
+}
+
+/** Removes `albumId` from every image; returns the keys it was removed from. */
+export async function releasePins(albumId: number): Promise<string[]> {
+	return unpin(albumId, [...(await pinnedBy(albumId)).keys()]);
 }
 
 // Eviction budgets, as parts of the limit. Live Photo clips may use at most CLIP_SHARE (a few clips

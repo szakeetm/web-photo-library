@@ -10,11 +10,14 @@ vi.mock('./db', () => ({
 		delete: async (_: string, id: number) => void stored.delete(id)
 	})
 }));
+const cache = vi.hoisted(() => ({ held: new Map<string, number>(), fetched: [] as string[] }));
 vi.mock('./imageCache', () => ({
-	cacheAndPin: async () => 10,
+	cacheAndPin: async (url: string) => (cache.fetched.push(url), 10),
 	evictToLimit: async () => {},
 	getLimit: async () => 1e9,
 	releasePins: async () => [],
+	unpin: async () => [],
+	pinnedBy: async () => cache.held,
 	deleteImages: async () => {},
 	kindOf: (k: string) => (k.includes('/video') ? 'video' : k.endsWith('/motion') ? 'clip' : 'preview'),
 	motionKey: (id: string) => `/api/assets/${id}/motion`,
@@ -52,6 +55,22 @@ describe('reconciling downloads', () => {
 		pins.records = { 8: rec(8, { state: 'downloading' }) };
 		await pins.reconcile();
 		expect(pins.records[8]?.state).toBe('done');
+	});
+
+	it('only asks for the images that are not on the device yet', async () => {
+		app.albums = [{ id: 9, title: 'Trip', assetIds: ['a'] }];
+		app.byId = new Map([['a', { id: 'a', ev: 0 }]]);
+		pins.records = { 9: rec(9) };
+		await pins.reconcile();
+		const all = [...cache.fetched];
+		expect(all).toHaveLength(2); // thumbnail and preview
+		cache.fetched.length = 0;
+		cache.held = new Map([[all[0], 5]]);
+		pins.records = { 9: rec(9, { state: 'downloading' }) };
+		await pins.reconcile();
+		expect(cache.fetched).toEqual([all[1]]);
+		expect(pins.records[9]).toMatchObject({ state: 'done', total: 2, done: 2, bytes: 15 });
+		cache.held = new Map();
 	});
 
 	it('moves a folder download to the folder’s new id without losing it', async () => {

@@ -7,7 +7,7 @@
 import { inFolders, type AssetIndex } from './assetIndex';
 import { motionUrl, previewUrl, thumbUrl, videoUrl, type CatalogAlbum, type CatalogAsset, type FolderNode, type ImageFmt } from './api';
 import { db, type PinRecord } from './db';
-import { cacheAndPin, deleteImages, evictToLimit, getLimit, kindOf, motionKey, NetworkError, NotReadyError, releasePins } from './imageCache';
+import { cacheAndPin, deleteImages, evictToLimit, getLimit, kindOf, motionKey, NetworkError, NotReadyError, pinnedBy, releasePins, unpin } from './imageCache';
 import { net } from './net.svelte';
 import { formatBytes } from './format';
 import { app, onSynced } from './state.svelte';
@@ -111,6 +111,7 @@ export function pinStatus(p: PinRecord, online: boolean): string {
 }
 
 const CONCURRENCY = 4;
+const LAUNCH_DELAY_MS = 8000;
 
 class Pins {
 	/** Downloaded (or downloading) albums by id. */
@@ -130,8 +131,11 @@ class Pins {
 		} catch {
 			return;
 		}
-		onSynced(() => this.reconcile());
-		this.reconcile();
+		// Not while the app opens: the check uses the database the first thumbnails are read from.
+		setTimeout(() => {
+			onSynced(() => this.reconcile());
+			this.reconcile();
+		}, LAUNCH_DELAY_MS);
 	}
 
 	has(albumId: number) {
@@ -268,19 +272,23 @@ class Pins {
 			if (rec.state === 'done' && before && before.length === urls.length && before.every((u, i) => u === urls[i])) continue;
 			this.verified.delete(album.id);
 			// photos that left the window (recent photos) or the album: no longer downloaded
-			await dropVideos(await releasePins(album.id, new Set(urls)));
+			const have = await pinnedBy(album.id);
+			const wanted = new Set(urls);
+			await dropVideos(await unpin(album.id, [...have.keys()].filter((k) => !wanted.has(k))));
 			if (!this.has(album.id)) continue; // removed meanwhile
 			if (!net.online) continue;
-			let done = 0;
-			let bytes = 0;
+			// what is here already needs nothing more (an image and its record are stored together)
+			const missing = urls.filter((u) => !have.has(u));
+			let done = urls.length - missing.length;
+			let bytes = urls.reduce((n, u) => n + (have.get(u) ?? 0), 0);
 			let failed = false;
 			let pending = false; // videos the server is still converting: finished on a later pass
 			let next = 0;
 			// A finished album is re-checked quietly (it only fetches what changed).
-			if (rec.state !== 'done') await this.save({ ...rec, title: album.title, state: 'downloading', total: urls.length, done: 0 });
+			if (rec.state !== 'done') await this.save({ ...rec, title: album.title, state: 'downloading', total: urls.length, done });
 			const worker = async () => {
-				while (next < urls.length && !failed && this.has(album.id)) {
-					const url = urls[next++];
+				while (next < missing.length && !failed && this.has(album.id)) {
+					const url = missing[next++];
 					try {
 						const n = await cacheAndPin(url, album.id, fetchUrl(url)); // not `bytes += await …`: workers run concurrently
 						bytes += n;

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { CatalogAsset, CatalogSnapshot } from './api';
 import { blockDb, db, imagesDb, resetDbForTests } from './db';
 import { blockDue, buildBlock, readBlock } from './libraryBlock';
-import { cacheAndPin, cachedImage, cacheTotals, chooseEvictions, clearImages, deleteImages, evictToLimit, imageKey, isCacheableImage, recordImage, releasePins, storeImage, summarize } from './imageCache';
+import { cacheAndPin, cachedImage, cacheTotals, chooseEvictions, clearImages, deleteImages, evictToLimit, imageKey, isCacheableImage, pinnedBy, recordImage, releasePins, storeImage, summarize, unpin } from './imageCache';
 import { loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
 
 const asset = (id: string, ev = 0, fav = false): CatalogAsset => ({
@@ -138,7 +138,7 @@ describe('image cache bookkeeping', () => {
 		await recordImage('/api/thumb/a?e=0', 5, 2);
 		await recordImage('/api/thumb/b?e=0', 7, 1);
 		await recordImage('/api/thumb/c?e=0', 9);
-		await releasePins(1, new Set(['/api/thumb/b?e=0']));
+		expect(await unpin(1, [...(await pinnedBy(1)).keys()].filter((k) => k !== '/api/thumb/b?e=0'))).toEqual(['/api/thumb/a?e=0']);
 		const all = await (await imagesDb()).getAll('images');
 		const pinsOf = Object.fromEntries(all.map((e) => [e.url, e.pins]));
 		expect(pinsOf).toEqual({ '/api/thumb/a?e=0': [2], '/api/thumb/b?e=0': [1], '/api/thumb/c?e=0': [] });
