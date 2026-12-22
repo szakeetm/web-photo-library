@@ -72,6 +72,21 @@ class AppState {
 	 */
 	local = $derived(this.serverLocal && !this.forceRemote);
 
+	/** The map style chosen in Settings: the last one heard of until the server answers. */
+	private lastMapStyle = $state(typeof localStorage !== 'undefined' ? localStorage.getItem('photos.mapStyle') : null);
+	get mapStyle(): string {
+		return this.server?.mapStyleURL ?? this.lastMapStyle ?? 'https://tiles.openfreemap.org/styles/liberty';
+	}
+	private rememberMapStyle(url: string | null | undefined) {
+		if (!url || url === this.lastMapStyle) return;
+		this.lastMapStyle = url;
+		try {
+			localStorage.setItem('photos.mapStyle', url);
+		} catch {
+			/* private mode */
+		}
+	}
+
 	setForceRemote(on: boolean) {
 		this.forceRemote = on;
 		if (on) localStorage.setItem('photos.forceRemote', '1');
@@ -113,8 +128,10 @@ class AppState {
 	private announce = false;
 	private checking = false;
 
-	async init() {
-		if (this.started) return;
+	/** Opens the device copy; `synced` settles when the first sync with the server is over. Nothing the
+	 *  app shows waits for that one: a server that is reached can still take a minute to answer. */
+	async init(): Promise<{ synced: Promise<void> }> {
+		if (this.started) return { synced: this.syncing ?? Promise.resolve() };
 		this.started = true;
 		net.start();
 		// Ask the browser not to clear the device copy and image cache under storage pressure. Safari and
@@ -156,7 +173,7 @@ class AppState {
 			this.places = replica.places;
 			this.loaded = true;
 		}
-		await this.reload(true);
+		return { synced: this.reload(true) };
 	}
 
 	/** Brings the catalog up to date with the server (delta when possible). Concurrent calls coalesce.
@@ -189,6 +206,7 @@ class AppState {
 				return;
 			}
 			this.server = health;
+			this.rememberMapStyle(health.mapStyleURL);
 			if (health.webVersion && health.webVersion !== this.clientVersion) this.newWebVersion = true;
 			this.libraryConfigured = health.libraryConfigured;
 			this.uploadsConfigured = health.uploadsConfigured;

@@ -8,6 +8,7 @@
 
 	const DELAY_MS = 500; // a quick check shows nothing
 	const RESULT_MS = 3500;
+	const LONG_MS = 3000; // then it says the photos shown don't depend on it
 
 	const busy = $derived(!app.loaded || app.sync != null);
 	let slow = $state(false);
@@ -15,6 +16,14 @@
 		slow = false;
 		if (!busy) return;
 		const t = setTimeout(() => (slow = true), DELAY_MS);
+		return () => clearTimeout(t);
+	});
+
+	let long = $state(false);
+	$effect(() => {
+		long = false;
+		if (!app.loaded || app.sync == null) return;
+		const t = setTimeout(() => (long = true), LONG_MS);
 		return () => clearTimeout(t);
 	});
 
@@ -33,7 +42,7 @@
 	});
 
 	const busyText = $derived(
-		!app.loaded ? 'Opening library…' : app.sync === 'reaching' ? 'Connecting to the server…' : app.sync === 'updating' ? 'Checking for changes…' : null
+		!app.loaded ? 'Opening library…' : long && app.assets.length ? 'Slow connection: showing this device’s copy…' : app.sync === 'reaching' ? 'Connecting to the server…' : app.sync === 'updating' ? 'Checking for changes…' : null
 	);
 	const text = $derived(app.download || !net.online ? null : slow && busyText ? busyText : result);
 	const spinning = $derived(slow && busyText != null && text === busyText);

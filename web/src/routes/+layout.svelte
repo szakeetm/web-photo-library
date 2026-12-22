@@ -160,10 +160,12 @@
 
 	onMount(async () => {
 		registerServiceWorker();
-		await app.init();
+		// (what follows works from the device copy; only the last step needs the server's answer)
+		const { synced } = await app.init();
 		pins.start();
 		photoTexts.start();
 		uploads.resume();
+		await synced;
 		if (!app.libraryConfigured && !page.url.pathname.startsWith('/settings')) goto('/settings');
 	});
 

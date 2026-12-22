@@ -8,6 +8,7 @@
 import { immutable, assets } from '$app/manifest';
 import { version } from '$app/env';
 import { LEGACY_IMAGE_CACHE, imageKey, isCacheableImage, cachedImage, storeImage, touchImages, evictToLimit, getLimit } from '#lib/imageCache.ts';
+import { mapFile } from '#lib/mapTiles.ts';
 import { isStreamedMedia } from '#lib/video.ts';
 import { db } from '#lib/db.ts';
 
@@ -146,28 +147,22 @@ async function shellFile(request: Request): Promise<Response> {
 }
 
 let tileWrites = 0;
-async function tile(request: Request): Promise<Response> {
+/** Map files: this device's copy at once, refreshed behind it when old (see mapTiles.ts). */
+async function tile(request: Request, event: FetchEvent): Promise<Response> {
 	const cache = await caches.open(TILES);
-	try {
-		const res = await fetch(request);
-		if (res.ok) {
-			// a tile that can't be kept (storage full) is still a tile
-			try {
-				await cache.put(request, res.clone());
-				// trim now and then: oldest entries first (Cache Storage keeps insertion order). Counted
-				// from 1 so a worker that is stopped before 200 writes (iOS) still trims.
-				if (tileWrites++ % 200 === 0) {
-					const keys = await cache.keys();
-					for (const k of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await cache.delete(k);
-				}
-			} catch {
-				/* not cached */
+	const store = {
+		match: (key: string) => cache.match(key),
+		put: async (key: string, res: Response) => {
+			await cache.put(key, res);
+			// trim now and then: oldest entries first (Cache Storage keeps insertion order). Counted
+			// from 1 so a worker that is stopped before 200 writes (iOS) still trims.
+			if (tileWrites++ % 200 === 0) {
+				const keys = await cache.keys();
+				for (const k of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await cache.delete(k);
 			}
 		}
-		return res;
-	} catch {
-		return (await cache.match(request)) ?? new Response(null, { status: 504, statusText: 'Offline' });
-	}
+	};
+	return mapFile(request, store, (r) => fetch(r), (p) => event.waitUntil(p));
 }
 
 sw.addEventListener('fetch', (event) => {
@@ -176,7 +171,7 @@ sw.addEventListener('fetch', (event) => {
 	const url = new URL(request.url);
 	if (isStreamedMedia(url.pathname)) return;
 	if (TILE_HOSTS.includes(url.hostname)) {
-		event.respondWith(tile(request));
+		event.respondWith(tile(request, event));
 		return;
 	}
 	if (url.origin !== sw.location.origin) return;

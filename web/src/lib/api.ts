@@ -273,7 +273,7 @@ export interface TextDelta {
 	catalogId: string;
 	seq: number;
 	reset: boolean;
-	/** by photo id */
+	/** by photo id: the text in the photo, after its description and U+001F when it has one */
 	texts: Record<string, string>;
 	/** changed photos that have no text (any more) */
 	gone: string[];

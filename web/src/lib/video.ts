@@ -21,10 +21,4 @@ export function codecLabel(codec: string): string {
 	return names[codec.toLowerCase()] ?? codec.toUpperCase();
 }
 
-/** The total length from a `Content-Range: bytes 0-0/12345` header; null when absent or unknown ("*"). */
-export function contentRangeTotal(header: string | null): number | null {
-	const m = header?.match(/\/(\d+)\s*$/);
-	return m ? Number(m[1]) : null;
-}
-
 export { formatBytes } from './format';

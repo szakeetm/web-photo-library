@@ -4,9 +4,13 @@ import { api, ApiError, onNetworkError, type ServerInfo } from './api';
 
 const RETRY_MS = 10_000;
 const TIMEOUT_MS = 2500;
+/** A health check (a few bytes) taking longer than this: big downloads nobody is waiting for can wait. */
+const SLOW_MS = 1000;
 
 class Net {
 	online = $state(true);
+	/** The server answers, but slowly (as of the last health check). */
+	slow = $state(false);
 	private retry: ReturnType<typeof setInterval> | undefined;
 	private reconnect = new Set<() => void>();
 	private started = false;
@@ -30,8 +34,10 @@ class Net {
 
 	/** Health check with a short timeout; null when the server can't be reached. */
 	async check(): Promise<ServerInfo | null> {
+		const asked = performance.now();
 		try {
 			const info = await api.health(AbortSignal.timeout(TIMEOUT_MS));
+			this.slow = performance.now() - asked > SLOW_MS;
 			this.set(true);
 			return info;
 		} catch (e) {

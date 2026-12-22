@@ -31,7 +31,7 @@
 				ml.setWorkerUrl(worker.default);
 				map = new ml.Map({
 					container: el,
-					style: app.server?.mapStyleURL ?? 'https://tiles.openfreemap.org/styles/liberty',
+					style: app.mapStyle,
 					center: [lon, lat],
 					zoom: 13,
 					interactive: false,

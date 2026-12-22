@@ -171,7 +171,7 @@
 		try {
 			map = new maplibregl.Map({
 				container: el,
-				style: app.server?.mapStyleURL ?? 'https://tiles.openfreemap.org/styles/liberty',
+				style: app.mapStyle,
 				center: centre ? [focus!.lon, focus!.lat] : (saved?.center ?? [10, 30]),
 				zoom: centre ? focus!.zoom : (saved?.zoom ?? 1.5),
 				attributionControl: { compact: true },
@@ -193,7 +193,8 @@
 		};
 		el.addEventListener('wheel', onWheel, { capture: true, passive: false });
 		map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-		map.on('load', () => {
+		// (not 'load': that waits for every tile on screen, so one that hangs kept all photos off the map)
+		map.once('style.load', () => {
 			const data = geojson(located);
 			map!.addSource('photos', {
 				type: 'geojson',

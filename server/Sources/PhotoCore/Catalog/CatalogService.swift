@@ -130,7 +130,7 @@ public struct TextDelta: Codable, Sendable {
     public var catalogId: String
     public var seq: Int64
     public var reset: Bool
-    /// By photo id.
+    /// By photo id: the text in the photo, after its description and U+001F when it has one.
     public var texts: [String: String]
     /// Changed photos that have no text (any more).
     public var gone: [String]
@@ -316,7 +316,8 @@ public final class CatalogService: Sendable {
                 SELECT a.id, a.description, t.text FROM asset a LEFT JOIN asset_text t ON t.assetId = a.id
                 WHERE a.missingSince IS NULL AND (COALESCE(a.description, '') <> '' OR COALESCE(t.text, '') <> '') \(filter)
                 """, arguments: args) {
-                delta.texts[r["id"]] = [r["description"] as String?, r["text"] as String?].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+                let description = (r["description"] as String?) ?? "", text = (r["text"] as String?) ?? ""
+                delta.texts[r["id"]] = description.isEmpty ? text : description + "\u{1F}" + text
             }
             delta.gone = changed.filter { delta.texts[$0] == nil }.sorted()
             return delta

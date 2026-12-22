@@ -2,11 +2,12 @@
 	// The viewer's info pane: what is known about the open photo or video, its people, albums, folders,
 	// files and place. On a phone it is a bottom sheet (swipe it down to close; the viewer moves it while
 	// the photo itself is swiped, so its position is the viewer's); from 768 px a side panel.
-	import { api, isPhotosRoot, originalUrl, refreshDetail, type AssetDetail, type CatalogAsset, type HDRInfo } from '#lib/api.ts';
+	import { api, isPhotosRoot, refreshDetail, type AssetDetail, type CatalogAsset, type HDRInfo } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { net } from '#lib/net.svelte.ts';
+	import { photoTexts } from '#lib/photoTexts.svelte.ts';
 	import { captureLabel, isoDateTime } from '#lib/dates.ts';
-	import { codecLabel, contentRangeTotal, formatDuration } from '#lib/video.ts';
+	import { codecLabel, formatDuration } from '#lib/video.ts';
 	import { formatBytes } from '#lib/format.ts';
 	import { folderHref, LOCAL_FOLDERS } from '#lib/sources.ts';
 	import Icon from './Icon.svelte';
@@ -16,6 +17,7 @@
 	let {
 		asset,
 		detail = $bindable(),
+		detailFrom,
 		trash = false,
 		sheetY = $bindable(0),
 		sheetDragging = $bindable(false),
@@ -26,6 +28,8 @@
 	}: {
 		asset: CatalogAsset;
 		detail: AssetDetail | null;
+		/** whether `detail` is the server's, being asked for, or couldn't be had */
+		detailFrom: 'asking' | 'server' | 'failed';
 		trash?: boolean;
 		sheetY?: number;
 		sheetDragging?: boolean;
@@ -123,22 +127,45 @@
 			.join(' · ');
 	});
 
-	/** The open video's file size (the original's length, read with a one-byte range request). */
-	let fileBytes = $state<number | null>(null);
+	/** Description and text in the photo: the server's, or this device's copy until it answers. */
+	let kept = $state.raw<{ description: string; text: string } | null>(null);
 	$effect(() => {
 		const current = asset.id;
-		fileBytes = null;
-		if (!isVideo || !net.online) return;
-		const ctl = new AbortController();
-		fetch(originalUrl(current), { headers: { Range: 'bytes=0-0' }, cache: 'no-store', signal: ctl.signal })
-			.then((r) => {
-				r.body?.cancel();
-				if (!r.ok || current !== asset.id) return;
-				fileBytes = r.status === 206 ? contentRangeTotal(r.headers.get('Content-Range')) : Number(r.headers.get('Content-Length')) || null;
-			})
-			.catch(() => {});
-		return () => ctl.abort();
+		kept = null;
+		if (app.local) return;
+		photoTexts.of(current).then((t) => {
+			if (current === asset.id) kept = t;
+		});
 	});
+	const description = $derived(detail ? detail.asset.description : kept?.description);
+	const text = $derived(detail ? detail.text : kept?.text);
+	const place = $derived(detail?.place ?? (asset.pl != null ? app.placeById.get(asset.pl) : undefined));
+	const codec = $derived(detail?.asset.videoCodec ?? asset.vc);
+	/** The media flag the catalog has for HDR photos and videos. */
+	const isHdr = $derived(((asset.mf ?? 0) & 8) !== 0);
+
+	/** Says where the details come from while the server's aren't in: only once it takes a moment, so
+	 *  nothing flashes on a good connection. */
+	let slow = $state(false);
+	$effect(() => {
+		void asset.id;
+		slow = false;
+		if (detailFrom !== 'asking') return;
+		const t = setTimeout(() => (slow = true), 400);
+		return () => clearTimeout(t);
+	});
+	const status = $derived(
+		detailFrom === 'server'
+			? ''
+			: detailFrom === 'asking'
+				? slow
+					? detail
+						? 'Details from this device. Checking the server…'
+						: 'Getting the camera and file details from the server…'
+					: ''
+				: (net.online ? "The server didn't send the details" : 'Offline') +
+					(detail ? ': shown as last seen on this device.' : ": the camera and file details aren't on this device yet.")
+	);
 
 	/** Folders holding the open photo (a Takeout copy can sit in several), with links to them. */
 	const folderLinks = $derived(
@@ -209,6 +236,9 @@
 		<button class="icon-btn info-close" onclick={onClose} aria-label="Close info" title="Close (Esc)"
 			><Icon name="close" /></button>
 		<h3>{asset.name}</h3>
+		{#if status}
+			<p class="status muted" role="status">{#if detailFrom === 'asking'}<span class="spin"></span>{/if}{status}</p>
+		{/if}
 		<dl>
 			<dt>Taken</dt>
 			<dd>
@@ -250,17 +280,17 @@
 				</dd>
 				<dt>Resolution</dt>
 				<dd>{asset.w} × {asset.h}</dd>
-				{#if detail?.asset.videoCodec}
+				{#if codec}
 					<dt>Codec</dt>
-					<dd>{codecLabel(detail.asset.videoCodec)}</dd>
+					<dd>{codecLabel(codec)}</dd>
 				{/if}
-				{#if detail?.asset.videoHDR}
+				{#if detail?.asset.videoHDR || isHdr}
 					<dt>HDR</dt>
 					<dd>HLG or PQ</dd>
 				{/if}
-				{#if fileBytes != null}
+				{#if asset.sz != null}
 					<dt>File size</dt>
-					<dd class="muted">{formatBytes(fileBytes)}</dd>
+					<dd class="muted">{formatBytes(asset.sz)}</dd>
 				{/if}
 			{:else}
 				<dt>Size</dt>
@@ -268,6 +298,9 @@
 				{#if hdr?.kind}
 					<dt>HDR</dt>
 					<dd>{hdrDetails}</dd>
+				{:else if isHdr && !hdr}
+					<dt>HDR</dt>
+					<dd>Yes</dd>
 				{/if}
 				{#if detail?.size != null}
 					<dt>File size</dt>
@@ -286,6 +319,9 @@
 							>
 						{/if}
 					</dd>
+				{:else if asset.sz != null}
+					<dt>File size</dt>
+					<dd class="muted">{formatBytes(asset.sz)}{asset.live || asset.st ? ' with the Live Photo movie' : ''}</dd>
 				{/if}
 			{/if}
 			{#if asset.ev > 0}
@@ -333,9 +369,9 @@
 					{/each}
 				</dd>
 			{/if}
-			{#if detail?.asset.description}
+			{#if description}
 				<dt>Description</dt>
-				<dd>{detail.asset.description}</dd>
+				<dd>{description}</dd>
 			{/if}
 			{#if albumLinks.length}
 				<dt>{albumLinks.length > 1 ? 'Albums' : 'Album'}</dt>
@@ -356,11 +392,11 @@
 				{/each}
 			{/if}
 		</dl>
-		{#if detail?.text}
+		{#if text}
 			<details class="text">
 				<summary>Text in photo</summary>
-				<pre>{detail.text}</pre>
-				<button class="link adjust" onclick={() => navigator.clipboard?.writeText(detail?.text ?? '')}>Copy</button>
+				<pre>{text}</pre>
+				<button class="link adjust" onclick={() => navigator.clipboard?.writeText(text ?? '')}>Copy</button>
 			</details>
 		{/if}
 		{#if where}
@@ -369,9 +405,9 @@
 				<dl>
 					<dt>Location</dt>
 					<dd>
-						{#if detail?.place}
-							<a href="/places/{detail.place.id}">{detail.place.name}</a>
-							<span class="muted">{[detail.place.region, detail.place.country].filter((x) => x && x !== detail?.place?.name).join(', ')}</span>
+						{#if place}
+							<a href="/places/{place.id}">{place.name}</a>
+							<span class="muted">{[place.region, place.country].filter((x) => x && x !== place.name).join(', ')}</span>
 							<br />
 						{/if}
 						<span class="muted">{where[0].toFixed(5)}, {where[1].toFixed(5)}</span>
@@ -402,6 +438,27 @@
 	}
 	.info.dragging {
 		transition: none;
+	}
+	.status {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0 0 10px;
+		font-size: 13px;
+	}
+	.spin {
+		flex: none;
+		width: 12px;
+		height: 12px;
+		border: 2px solid currentColor;
+		border-right-color: transparent;
+		border-radius: 50%;
+		animation: spin 0.8s linear infinite;
+	}
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
 	}
 	.grabber {
 		width: 36px;

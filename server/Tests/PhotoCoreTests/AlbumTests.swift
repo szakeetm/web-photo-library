@@ -104,14 +104,14 @@ import GRDB
     @Test func textsForSearchingOnTheDevice() throws {
         let e = try env()
         let all = try e.catalog.texts(since: -1, catalogId: nil)
-        #expect(all.reset && all.texts == [e.ids[2]: "Sleepy tabby"] && all.gone.isEmpty)
+        #expect(all.reset && all.texts == [e.ids[2]: "Sleepy tabby\u{1F}"] && all.gone.isEmpty)
         _ = try e.albums.search("x")   // indexed up to here
         let texts = TextService(db: e.db)
         try texts.store(assetId: e.ids[0], text: "Pizza Napoli")
         try texts.store(assetId: e.ids[2], text: "Meow")
         #expect(try e.albums.search("pizza") == [e.ids[0]])
         let next = try e.catalog.texts(since: all.seq, catalogId: all.catalogId)
-        #expect(!next.reset && next.texts == [e.ids[0]: "Pizza Napoli", e.ids[2]: "Sleepy tabby\nMeow"] && next.gone.isEmpty)
+        #expect(!next.reset && next.texts == [e.ids[0]: "Pizza Napoli", e.ids[2]: "Sleepy tabby\u{1F}Meow"] && next.gone.isEmpty)
         try texts.store(assetId: e.ids[0], text: "")
         let last = try e.catalog.texts(since: next.seq, catalogId: all.catalogId)
         #expect(last.texts.isEmpty && last.gone == [e.ids[0]])

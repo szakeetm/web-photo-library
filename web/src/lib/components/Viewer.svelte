@@ -8,7 +8,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { gestureDebug } from '#lib/gestureDebug.svelte.ts';
 	import GestureDebug from './GestureDebug.svelte';
-	import { api, originalUrl, previewUrl, refreshDetail, thumbUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
+	import { api, originalUrl, previewUrl, thumbUrl, type AssetDetail, type CatalogAsset } from '#lib/api.ts';
 	import { captureLabel } from '#lib/dates.ts';
 	import { app, setFavorite, setArchived, setStill, rotatePhotos, pendingTurns, deletePhotos, restoreFromTrash, deleteForever, mayChange, pendingOps, queued, reportError } from '#lib/state.svelte.ts';
 	import { hint } from '#lib/hint.svelte.ts';
@@ -25,6 +25,7 @@
 	import VideoPlayer from './VideoPlayer.svelte';
 	import LiveOverlay from './LiveOverlay.svelte';
 	import { formatBytes } from '#lib/format.ts';
+	import { keepDetail, keptDetail } from '#lib/assetDetails.ts';
 	import InfoPanel from './InfoPanel.svelte';
 	import { loadOriginal, type OriginalStatus } from '#lib/originalLoader.ts';
 	import { clampPan as clampPanTo, fitted, pinch, zoomAt as zoomAround, type View } from '#lib/zoom.ts';
@@ -68,6 +69,8 @@
 	}
 
 	let detail = $state<AssetDetail | null>(null);
+	/** Whether `detail` is the server's, or (being asked, or out of reach) at best what this device kept. */
+	let detailFrom = $state<'asking' | 'server' | 'failed'>('asking');
 	let animating = $state(false);
 	let closing = $state(false);
 	let editing = $state(false);
@@ -150,7 +153,25 @@
 	// The details, again whenever the photo itself changed (an adjusted date, its place named…).
 	$effect(() => {
 		void assetSig;
-		refreshDetail(id, () => id, (d) => (detail = d)).catch(() => {});
+		const of = id;
+		let current = true;
+		const asking = net.online; // again when the server is back
+		detailFrom = asking ? 'asking' : 'failed';
+		// what this device kept from the last time, until the server's are in
+		if (!app.local)
+			keptDetail(of).then((d) => {
+				if (d && current && untrack(() => !detail)) detail = d;
+			});
+		if (asking)
+			api.asset(of)
+				.then((d) => {
+					if (!app.local) keepDetail(of, d);
+					if (!current) return;
+					detail = d;
+					detailFrom = 'server';
+				})
+				.catch(() => current && (detailFrom = 'failed'));
+		return () => (current = false);
 	});
 
 	const ev = $derived(asset?.ev ?? 0);
@@ -904,6 +925,7 @@
 		<InfoPanel
 			{asset}
 			bind:detail
+			{detailFrom}
 			{trash}
 			bind:sheetY
 			bind:sheetDragging

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codecLabel, contentRangeTotal, formatBytes, formatDuration, isStreamedMedia } from './video';
+import { codecLabel, formatBytes, formatDuration, isStreamedMedia } from './video';
 import { isCacheableImage } from './imageCache';
 
 describe('formatDuration', () => {
@@ -33,14 +33,6 @@ describe('codecLabel', () => {
 		expect(codecLabel('jpeg')).toBe('MJPEG');
 		expect(codecLabel('mp4v')).toBe('MPEG-4');
 		expect(codecLabel('h263')).toBe('H.263');
-	});
-});
-
-describe('contentRangeTotal', () => {
-	it('reads the total length of a range response', () => {
-		expect(contentRangeTotal('bytes 0-0/12345')).toBe(12345);
-		expect(contentRangeTotal('bytes 0-1/*')).toBeNull();
-		expect(contentRangeTotal(null)).toBeNull();
 	});
 });
 
