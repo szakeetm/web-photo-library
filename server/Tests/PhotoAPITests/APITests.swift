@@ -452,6 +452,9 @@ import UniformTypeIdentifiers
             try await client.execute(uri: "/api/search?q=IMG", method: .get) { res in
                 #expect(String(buffer: res.body).contains(id))
             }
+            try await client.execute(uri: "/api/search/texts?since=-1", method: .get) { res in
+                #expect(res.status == .ok && String(buffer: res.body).contains("\"reset\":true"))
+            }
             try await client.execute(uri: "/api/albums/\(albumId)", method: .delete) { res in #expect(res.status == .noContent) }
             try await client.execute(uri: "/api/albums/999", method: .delete) { res in #expect(res.status == .notFound) }
             try await client.execute(uri: "/api/albums", method: .post, body: ByteBuffer(string: #"{"title":"  "}"#)) { res in

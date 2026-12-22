@@ -44,6 +44,8 @@ public final class TextService: Sendable {
             } else {
                 try d.execute(sql: "INSERT OR REPLACE INTO asset_text (assetId, text) VALUES (?, ?)", arguments: [assetId, text])
             }
+            // devices keep the text for searching offline: they ask for what changed
+            if d.changesCount > 0 { try ChangeLog.record(d, entity: "text", id: assetId, op: "upsert") }
             try d.execute(sql: "UPDATE asset SET textVersion = ? WHERE id = ?", arguments: [Self.version, assetId])
         }
     }

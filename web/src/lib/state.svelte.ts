@@ -102,6 +102,10 @@ class AppState {
 	}
 	private started = false;
 	private meta: CatalogMeta | null = null;
+	/** Which state of which database the catalog shown is. */
+	get version(): { catalogId: string; seq: number } | null {
+		return this.meta;
+	}
 	/** The albums as the server has them; `albums` shows them with the changes still waiting (outbox). */
 	private serverAlbums: CatalogAlbum[] = [];
 	private syncing: Promise<void> | null = null;

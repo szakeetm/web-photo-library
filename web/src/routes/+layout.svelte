@@ -12,6 +12,7 @@
 	import { codecLabel } from '#lib/video.ts';
 	import { net } from '#lib/net.svelte.ts';
 	import { pins } from '#lib/pins.svelte.ts';
+	import { photoTexts } from '#lib/photoTexts.svelte.ts';
 	import { applyUpdate, registerServiceWorker } from '#lib/sw.ts';
 	import { uploads } from '#lib/uploadsInstance.svelte.ts';
 	import DropZone from '#lib/components/DropZone.svelte';
@@ -161,6 +162,7 @@
 		registerServiceWorker();
 		await app.init();
 		pins.start();
+		photoTexts.start();
 		uploads.resume();
 		if (!app.libraryConfigured && !page.url.pathname.startsWith('/settings')) goto('/settings');
 	});

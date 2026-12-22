@@ -358,12 +358,12 @@ public final class AlbumService: Sendable {
                 for r in try Row.fetchAll(d, sql: "SELECT DISTINCT entity, entityId FROM change_log WHERE seq > ?", arguments: [last]) {
                     let entity: String = r["entity"], entityId: String = r["entityId"]
                     switch entity {
-                    case "asset": ids?.insert(entityId)
+                    case "asset", "text": ids?.insert(entityId)
                     // a photo's files, folders and place change with an asset change of their own; the list
                     // of people (`*`) changes as faces are found, each photo's own change follows
                     case "folder", "place", "duplicates": break
                     case "person" where entityId == "*": break
-                    default: ids = nil   // albums, a person by id, text found ("objects"): everything
+                    default: ids = nil   // albums, a person by id, an analysis done ("objects"): everything
                     }
                     if let i = ids, i.count > Self.searchIncrementalLimit { ids = nil }
                     if ids == nil { break }

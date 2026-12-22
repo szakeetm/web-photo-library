@@ -268,6 +268,17 @@ export interface CatalogDelta {
 	hashes?: ListHashes;
 }
 
+/** Text in photos and descriptions changed since a point (with `reset`: all of it). */
+export interface TextDelta {
+	catalogId: string;
+	seq: number;
+	reset: boolean;
+	/** by photo id */
+	texts: Record<string, string>;
+	/** changed photos that have no text (any more) */
+	gone: string[];
+}
+
 export interface ListHashes {
 	folders: string;
 	people: string;
@@ -681,14 +692,14 @@ export interface ConvertAllState {
 /** A sync gives up after this long without receiving anything. */
 const STALL_MS = 60_000;
 
-function assemble(res: Response, chunks: Uint8Array[], received: number) {
+function assemble<T>(res: Response, chunks: Uint8Array[], received: number) {
 	const body = new Uint8Array(received);
 	let at = 0;
 	for (const c of chunks) {
 		body.set(c, at);
 		at += c.length;
 	}
-	return handle<CatalogSnapshot>(new Response(body, { status: res.status, headers: res.headers }));
+	return handle<T>(new Response(body, { status: res.status, headers: res.headers }));
 }
 
 /** Fetches the details of photo `id` into `apply`, unless `current()` (the open photo) has moved on
@@ -698,39 +709,44 @@ export async function refreshDetail(id: string, current: () => string, apply: (d
 	if (current() === id) apply(d);
 }
 
+/** A big answer, reporting its progress. A connection that stops sending (Wi-Fi gone mid-download) would
+ *  keep every later sync waiting behind this one: gives up once nothing has arrived for a while. */
+async function download<T>(path: string, onProgress?: (p: DownloadProgress) => void): Promise<T> {
+	const stall = new AbortController();
+	let timer = setTimeout(() => stall.abort(), STALL_MS);
+	const alive = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => stall.abort(), STALL_MS);
+	};
+	try {
+		let res: Response;
+		try {
+			res = await send(path, { signal: stall.signal });
+		} catch (e) {
+			networkListener?.();
+			throw e;
+		}
+		if (!res.ok || !res.body) return await handle<T>(res);
+		const total = Number(res.headers.get('content-length')) || 0;
+		onProgress?.({ received: 0, total });
+		const { chunks, received } = await readBody(res.body, (received) => {
+			alive();
+			onProgress?.({ received, total });
+		});
+		return assemble<T>(res, chunks, received);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export const api = {
 	health: (signal?: AbortSignal) =>
 		call<ServerInfo>('/api/health', { signal }),
 	/** The whole catalog (tens of MB for a big library), reporting download progress. */
-	catalog: async (onProgress?: (p: DownloadProgress) => void) => {
-		// A connection that stops sending (Wi-Fi gone mid-download) would keep every later sync waiting
-		// behind this one: give up once nothing has arrived for a while.
-		const stall = new AbortController();
-		let timer = setTimeout(() => stall.abort(), STALL_MS);
-		const alive = () => {
-			clearTimeout(timer);
-			timer = setTimeout(() => stall.abort(), STALL_MS);
-		};
-		try {
-			let res: Response;
-			try {
-				res = await send('/api/catalog', { signal: stall.signal });
-			} catch (e) {
-				networkListener?.();
-				throw e;
-			}
-			if (!res.ok || !res.body || !onProgress) return await handle<CatalogSnapshot>(res);
-			const total = Number(res.headers.get('content-length')) || 0;
-			onProgress({ received: 0, total });
-			const { chunks, received } = await readBody(res.body, (received) => {
-				alive();
-				onProgress({ received, total });
-			});
-			return assemble(res, chunks, received);
-		} finally {
-			clearTimeout(timer);
-		}
-	},
+	catalog: (onProgress?: (p: DownloadProgress) => void) => download<CatalogSnapshot>('/api/catalog', onProgress),
+	/** Text in photos and descriptions, for searching on the device: what changed since `since`, or all of it. */
+	texts: (since: number, catalogId: string) =>
+		download<TextDelta>(`/api/search/texts?since=${since}&catalog=${encodeURIComponent(catalogId)}`),
 	changes: (since: number, catalogId: string, have?: ListHashes) =>
 		call<CatalogDelta>(
 			`/api/catalog/changes?since=${since}&catalog=${encodeURIComponent(catalogId)}` +

@@ -124,6 +124,18 @@ public struct CatalogDelta: Codable, Sendable {
     public var hashes: ListHashes? = nil
 }
 
+/// The searchable text that isn't in the catalog (descriptions, text recognised in photos), for
+/// searching on the device: what changed since a sequence number, or with `reset` all of it.
+public struct TextDelta: Codable, Sendable {
+    public var catalogId: String
+    public var seq: Int64
+    public var reset: Bool
+    /// By photo id.
+    public var texts: [String: String]
+    /// Changed photos that have no text (any more).
+    public var gone: [String]
+}
+
 public struct AssetDetail: Codable, Sendable {
     public var asset: Asset
     public var files: [String]
@@ -282,6 +294,32 @@ public final class CatalogService: Sendable {
                                 people: have?.people == hashes.people ? nil : people,
                                 places: have?.places == hashes.places ? nil : places,
                                 hashes: hashes)
+        }
+    }
+
+    /// Descriptions and recognised text changed after `since` (all of them when the client has another
+    /// database's, or none yet).
+    public func texts(since: Int64, catalogId clientCatalog: String?) throws -> TextDelta {
+        try db.writer.read { d in
+            let id = try Self.catalogId(d), seq = try Self.currentSeq(d)
+            let reset = clientCatalog != id || since < 0 || since > seq
+            var delta = TextDelta(catalogId: id, seq: seq, reset: reset, texts: [:], gone: [])
+            if !reset && since == seq { return delta }
+            var filter = "", args: StatementArguments = [], changed: [String] = []
+            if !reset {
+                changed = try String.fetchAll(d, sql: "SELECT DISTINCT entityId FROM change_log WHERE seq > ? AND entity IN ('asset', 'text')",
+                                              arguments: [since])
+                filter = "AND a.id IN (SELECT value FROM json_each(?))"
+                args = [String(decoding: try JSONEncoder().encode(changed), as: UTF8.self)]
+            }
+            for r in try Row.fetchAll(d, sql: """
+                SELECT a.id, a.description, t.text FROM asset a LEFT JOIN asset_text t ON t.assetId = a.id
+                WHERE a.missingSince IS NULL AND (COALESCE(a.description, '') <> '' OR COALESCE(t.text, '') <> '') \(filter)
+                """, arguments: args) {
+                delta.texts[r["id"]] = [r["description"] as String?, r["text"] as String?].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            }
+            delta.gone = changed.filter { delta.texts[$0] == nil }.sorted()
+            return delta
         }
     }
 

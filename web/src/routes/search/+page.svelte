@@ -1,8 +1,12 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import { api } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
+	import { net } from '#lib/net.svelte.ts';
+	import { photoTexts } from '#lib/photoTexts.svelte.ts';
+	import { matchesWords, searchCatalog, wordsOf } from '#lib/localSearch.ts';
 	import { Selection } from '#lib/selection.svelte.ts';
 	import PhotoBrowser from '#lib/components/PhotoBrowser.svelte';
 	import TitleBar from '#lib/components/TitleBar.svelte';
@@ -12,56 +16,83 @@
 
 	const selection = new Selection();
 	let q = $state(page.url.searchParams.get('q') ?? '');
-	/** what the server found; shown once the catalog (still loading on a fresh start) has them */
-	let found = $state<string[]>([]);
-	const ids = $derived(found.filter((i) => app.byId.has(i)));
-	let searched = $state(false);
-	/** A search is on its way (from the moment the query changes until its results are in). */
+	/** What the server found (it also reads text in photos and descriptions); null until it answers. */
+	let found = $state.raw<{ query: string; ids: string[]; more: number } | null>(null);
+	/** What the catalog on this device finds: there at once, also offline. */
+	const local = $derived(found || !q.trim() ? [] : searchCatalog(q, app, photoTexts.texts));
+	/** (the server's are shown once the catalog, still loading on a fresh start, has them) */
+	const ids = $derived(found ? found.ids.filter((i) => app.byId.has(i)) : local);
+	/** The server is searching (from the moment the query changes until its results are in). */
 	let searching = $state(false);
-	/** Why the last search failed (not aborted). */
+	/** Why the last search on the server failed (not aborted, and not for want of a connection). */
 	let failed = $state<string | null>(null);
-	let ctrl: AbortController | undefined;
+	/** While typing, the last query's results stay this long for the server to answer: on a good
+	 *  connection they are replaced once, not by this device's and then by the server's. */
+	const HOLD_MS = 500;
 	let input: HTMLInputElement;
+	void photoTexts.load();
 
 	$effect(() => {
 		const query = q.trim();
-		ctrl?.abort();
+		const online = net.online; // back online: ask the server then
 		failed = null;
+		searching = false;
+		const had = untrack(() => found);
 		if (!query) {
-			found = [];
-			searched = false;
-			searching = false;
+			found = null;
 			return;
 		}
-		searching = true;
-		const c = (ctrl = new AbortController());
+		const answered = had?.query === query;
+		if (!online && !answered) found = null;
+		const ask = online && !answered;
+		searching = ask;
+		const c = new AbortController();
+		const hold = ask && had ? setTimeout(() => (found = null), HOLD_MS) : undefined;
 		const t = setTimeout(async () => {
+			const url = new URL(location.href);
+			url.searchParams.set('q', query);
+			replaceState(url, page.state);
+			if (!ask) return;
 			try {
 				const r = await api.search(query, c.signal);
-				found = r.ids;
-				// a new search keeps only the selected photos it still shows
-				const shown = new Set(r.ids);
-				if ([...selection.ids].some((i) => !shown.has(i))) selection.ids = new Set([...selection.ids].filter((i) => shown.has(i)));
-				searched = true;
-				const url = new URL(location.href);
-				url.searchParams.set('q', query);
-				replaceState(url, page.state);
-				searching = false;
-			} catch (e) {
-				// aborted by a newer query (which is searching now) or by leaving the page; otherwise it
-				// failed, and the last query's results must not stay under this one
 				if (c.signal.aborted) return;
-				found = [];
-				searched = false;
-				searching = false;
+				const here = new Set(searchCatalog(query, app, photoTexts.texts));
+				found = { query, ids: r.ids, more: r.ids.filter((i) => app.byId.has(i) && !here.has(i)).length };
+			} catch (e) {
+				// aborted by a newer query (which is searching now), by going offline or by leaving the
+				// page; otherwise it failed, and this device's results stay
+				if (c.signal.aborted) return;
+				found = null;
 				failed = e instanceof Error ? e.message : String(e);
 			}
+			clearTimeout(hold);
+			searching = false;
 		}, 200);
 		return () => {
 			clearTimeout(t);
-			// leaving mid-search: its results must not land (nor its ?q= on the next page)
+			clearTimeout(hold);
+			// leaving mid-search: its results must not land
 			c.abort();
 		};
+	});
+	// a new search keeps only the selected photos it still shows
+	$effect(() => {
+		const shown = new Set(ids);
+		untrack(() => {
+			if ([...selection.ids].some((i) => !shown.has(i))) selection.ids = new Set([...selection.ids].filter((i) => shown.has(i)));
+		});
+	});
+	const status = $derived.by(() => {
+		const n = local.length;
+		const here = `${n.toLocaleString()} ${n === 1 ? 'result' : 'results'} from this device`;
+		if (!app.loaded) return 'Opening the library…';
+		if (searching) {
+			if (found) return 'Searching…'; // the last query's results, about to be replaced
+			return n ? `${here}. Searching for more results on the server…` : 'Nothing found on this device yet. Searching on the server…';
+		}
+		if (found) return found.more ? `${found.more.toLocaleString()} more found on the server` : 'Server searched too: nothing more found';
+		if (!net.online) return `Offline: ${here}.${photoTexts.texts ? '' : " Text in photos isn't on this device yet; it is searched when the server is back."}`;
+		return failed ? `${here}. The server's search failed: ${failed}` : here;
 	});
 	const sections = $derived([{ key: 'results', label: null, items: ids }]);
 
@@ -118,11 +149,9 @@
 		return out;
 	});
 
-	const startsWord = (name: string, w: string) => name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w));
-
 	const typing = $derived(!!q.trim());
 	/** Every word typed (a name matches when each starts one of its words, like the search). */
-	const words = $derived(q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+	const words = $derived(wordsOf(q));
 	/** Chips shown per kind while typing, until its "+N more" is tapped. */
 	const FIRST = 8;
 	let expanded = $state<Set<Kind>>(new Set());
@@ -136,7 +165,7 @@
 	const rows = $derived(
 		kinds
 			.map((k) => {
-				const matching = typing ? all[k.key].filter((n) => words.every((w) => startsWord(n, w))) : all[k.key];
+				const matching = typing ? all[k.key].filter((n) => matchesWords(n, words)) : all[k.key];
 				const limit = typing ? (expanded.has(k.key) ? Infinity : FIRST) : 12;
 				return { ...k, total: matching.length, items: matching.slice(0, limit) };
 			})
@@ -149,7 +178,7 @@
 	}
 </script>
 
-<TitleBar title="Search" subtitle={searching ? 'Searching…' : searched ? `${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}` : undefined}>
+<TitleBar title="Search" subtitle={searching && !ids.length ? 'Searching…' : typing && app.loaded ? `${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}` : undefined}>
 	{#snippet actions()}
 		{#if ids.length}
 			<SelectButton {selection} />
@@ -191,12 +220,14 @@
 	</div>
 {/if}
 
-{#if searching}
-	<div class="searching muted" role="status" aria-live="polite"><span class="spin"></span>Searching for “{q.trim()}”…</div>
+{#if typing}
+	<!-- where the results come from, and whether more may follow: always one line, so the photos stay put -->
+	<div class="status muted" class:error={!!failed && net.online} role="status" aria-live="polite">
+		{#if searching}<span class="spin"></span>{/if}
+		<span>{status}</span>
+	</div>
 {/if}
-{#if failed && !searching}
-	<p class="empty error">Search failed: {failed}</p>
-{:else if searched && ids.length === 0 && !searching}
+{#if typing && app.loaded && ids.length === 0 && !searching}
 	<p class="empty muted">No photos match “{q.trim()}”.</p>
 {:else if ids.length}
 	{#if typing && rows.length}<div class="label muted photos">Photos · {ids.length}</div>{/if}
@@ -296,18 +327,19 @@
 		text-align: center;
 		padding: 60px 20px;
 	}
-	.error {
+	.status.error {
 		color: var(--danger);
 	}
-	.searching {
+	.status {
 		display: flex;
 		align-items: center;
-		justify-content: center;
 		gap: 8px;
-		padding: 14px 20px;
-		font-size: 14px;
+		padding: 0 14px 12px;
+		font-size: 13px;
+		line-height: 1.35;
 	}
 	.spin {
+		flex: none;
 		width: 14px;
 		height: 14px;
 		border: 2px solid currentColor;

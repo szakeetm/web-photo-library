@@ -362,6 +362,14 @@ struct APIRoutes {
             return try json(SearchResult(ids: ids))
         }
 
+        // Text in photos and descriptions, for searching on the device
+        api.get("search/texts") { req, _ in
+            let since = req.uri.queryParameters.get("since", as: Int64.self) ?? -1
+            let catalogId = req.uri.queryParameters.get("catalog")
+            let delta = try await offCooperativePool { try services.catalog.texts(since: since, catalogId: catalogId) }
+            return try json(delta)
+        }
+
         // People and faces
         let faces = FaceService(db: services.db)
         api.get("people") { _, _ in try json(try faces.people()) }

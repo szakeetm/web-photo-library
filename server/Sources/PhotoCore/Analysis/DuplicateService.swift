@@ -119,7 +119,7 @@ public final class DuplicateService: @unchecked Sendable {
 
     /// Duplicate groups (photos only, none dismissed), "same" ones first, newest first within each kind.
     public func groups() throws -> [DuplicateGroup] {
-        let seq = try db.writer.read { try Int64.fetchOne($0, sql: "SELECT MAX(seq) FROM change_log") ?? 0 }
+        let seq = try db.writer.read { try Int64.fetchOne($0, sql: "SELECT MAX(seq) FROM change_log WHERE entity <> 'text'") ?? 0 }
         lock.lock()
         if let c = cache, c.seq == seq { lock.unlock(); return c.groups }
         lock.unlock()
