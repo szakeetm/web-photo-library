@@ -5,13 +5,14 @@
 #   scripts/deploy.sh <ref>        # a branch, tag or commit (e.g. main, db99023)
 #
 # The live server runs from its own checkout (a git worktree, by default deployed/ inside this repo,
-# git-ignored), so work in progress in the main checkout is never served. Everything is built first;
-# the running server is only stopped once both builds succeeded.
+# git-ignored), so work in progress in the main checkout is never served. Everything is built and
+# tested first; the running server is only stopped once that succeeded. A failed server test is run once
+# more (a few depend on timing). SKIP_TESTS=1 deploys without the tests.
 #
 # The port belongs to one server. When PhotoServer.app's own server holds it, the app is quit first
 # and opened again afterwards: it then finds this server running and only opens the photos (its
 # menu says "Using the server already running"). Any other process on the port is left alone unless
-# FORCE=1. Settings: DEPLOY_DIR, PORT (8787), LOG, FORCE.
+# FORCE=1. Settings: DEPLOY_DIR, PORT (8787), LOG, FORCE, SKIP_TESTS.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -62,6 +63,15 @@ fi
 rm -rf build.next
 WEB_OUT=build.next npm run build --silent
 [ -d build.next ] || fail "The web build didn't go to build.next (does $REF's vite.config.ts know WEB_OUT?)."
+
+if [ "${SKIP_TESTS:-0}" != 1 ]; then
+	step "Testing the web app"
+	npm run check --silent || fail "The web app's type check failed: nothing was deployed (SKIP_TESTS=1 to deploy anyway)."
+	npm test --silent || fail "Web tests failed: nothing was deployed (SKIP_TESTS=1 to deploy anyway)."
+	step "Testing the server"
+	"$DEPLOY_DIR/scripts/test-server.sh" || { echo "Once more:"; "$DEPLOY_DIR/scripts/test-server.sh"; } ||
+		fail "Server tests failed: nothing was deployed (SKIP_TESTS=1 to deploy anyway)."
+fi
 
 step "Building the server (release)"
 cd "$DEPLOY_DIR/server"

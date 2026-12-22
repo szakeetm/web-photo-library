@@ -4,7 +4,7 @@ import type { CatalogAsset, CatalogSnapshot } from './api';
 import { blockDb, db, imagesDb, resetDbForTests } from './db';
 import { blockDue, buildBlock, readBlock } from './libraryBlock';
 import { cacheAndPin, cachedImage, cacheTotals, chooseEvictions, clearImages, deleteImages, evictToLimit, imageKey, isCacheableImage, pinnedBy, recordImage, releasePins, storeImage, summarize, unpin } from './imageCache';
-import { loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
+import { catchUp, loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
 
 const asset = (id: string, ev = 0, fav = false): CatalogAsset => ({
 	id,
@@ -54,12 +54,43 @@ describe('replica', () => {
 	it('applies deltas: upserts, deletes, lists, seq', async () => {
 		await saveSnapshot(snap);
 		const delta = { format: 3, catalogId: 'c1', seq: 12, reset: false, assets: [asset('a', 1), asset('c')], deleted: ['b'], albums: [], deletedAlbums: [1] };
-		await saveDelta(delta, mergeAlbums(snap.albums, delta));
+		expect(await saveDelta(delta, mergeAlbums(snap.albums, delta), snap)).toBe(true);
 		const r = await loadReplica(3);
 		expect(r?.meta.seq).toBe(12);
 		expect(r?.assets.map((a) => [a.id, a.ev]).sort()).toEqual([['a', 1], ['c', 0]]);
 		expect(r?.albums).toEqual([]);
 		expect(r?.people[0].name).toBe('Anna'); // lists left out of a delta are kept
+	});
+
+	it('a delta on top of one that was never stored is refused, and the copy catches up', async () => {
+		const delta = (seq: number, assets: CatalogAsset[]) => ({ format: 3, catalogId: 'c1', seq, reset: false, assets, deleted: [], albums: [], deletedAlbums: [] });
+		// nothing stored at all (the first download couldn't be saved)
+		expect(await saveDelta(delta(12, [asset('c')]), [], { catalogId: 'c1', seq: 11 })).toBe(false);
+		expect(await loadReplica(3)).toBeNull();
+		// 10 → 11 (photo c) failed to save, 11 → 12 (photo d) comes next
+		await saveSnapshot(snap);
+		expect(await saveDelta(delta(12, [asset('d')]), snap.albums, { catalogId: 'c1', seq: 11 })).toBe(false);
+		expect((await loadReplica(3))?.meta.seq).toBe(10);
+		const asked: number[] = [];
+		expect(await catchUp(async (m) => (asked.push(m.seq), delta(12, [asset('c'), asset('d')])))).toBe(true);
+		expect(asked).toEqual([10]);
+		const r = await loadReplica(3);
+		expect(r?.meta.seq).toBe(12);
+		expect(r?.assets.map((a) => a.id).sort()).toEqual(['a', 'b', 'c', 'd']);
+		expect(r?.albums[0].title).toBe('Trip');
+	});
+
+	it('two tabs: an older state never replaces a newer one, and left-out lists keep their own digest', async () => {
+		await saveSnapshot(snap);
+		const base = { catalogId: 'c1', seq: 10 };
+		const d = (seq: number, ev: number, extra = {}) => ({ format: 3, catalogId: 'c1', seq, reset: false, assets: [asset('a', ev)], deleted: [], ...extra });
+		expect(await saveDelta(d(14, 2, { hashes: { folders: 'f2', people: 'p', places: 'pl' }, folders: [] }), snap.albums, base)).toBe(true);
+		expect(await saveDelta(d(12, 1), snap.albums, base)).toBe(true);
+		expect((await loadReplica(3))?.assets.find((a) => a.id === 'a')?.ev).toBe(2);
+		expect((await loadReplica(3))?.meta.seq).toBe(14);
+		// the folders are as at 10 again: left out for this tab, but the stored ones are 14's
+		await saveDelta(d(16, 3, { hashes: { folders: 'f', people: 'p', places: 'pl' } }), snap.albums, base);
+		expect((await loadReplica(3))?.meta).toMatchObject({ seq: 16, hashes: { folders: 'f2' } });
 	});
 
 	it('reads the photo list from the single block, with what changed since', async () => {
@@ -71,7 +102,7 @@ describe('replica', () => {
 		const meta = async () => (await loadReplica(3))!.meta;
 		expect((await readBlock(await meta()))?.map((a) => a.id)).toEqual(['a', 'b']);
 		const delta = (seq: number, assets: CatalogAsset[], deleted: string[] = []) =>
-			saveDelta({ format: 3, catalogId: 'c1', seq, reset: false, assets, deleted, albums: [], deletedAlbums: [] }, []);
+			saveDelta({ format: 3, catalogId: 'c1', seq, reset: false, assets, deleted, albums: [], deletedAlbums: [] }, [], { catalogId: 'c1', seq: 10 });
 		await delta(12, [asset('a', 1), asset('c')], ['b']);
 		await delta(13, []); // nothing about photos: the block still counts
 		expect((await readBlock(await meta()))?.map((a) => [a.id, a.ev]).sort()).toEqual([['a', 1], ['c', 0]]);

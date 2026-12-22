@@ -95,11 +95,40 @@ struct BackupTests {
         // the library moved: restoring would point at a folder that isn't there
         let moved = e.library.deletingLastPathComponent().appendingPathComponent("moved-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: e.library, to: moved)
+        // (a warning: a new Mac or a dead drive mustn't keep albums, edits and uploads from coming back)
         let bad = try e.service.inspect(e.remote)
-        #expect(!bad.canRestore)
+        #expect(bad.canRestore && bad.sourcesAway && !ok.sourcesAway)
         #expect(bad.checks.contains { $0.title == "Library folder" && !$0.ok })
         // nothing there at all
         #expect(try !e.service.inspect(Fixtures.tempDir().path).canRestore)
+    }
+
+    /// The library's drive is gone: restoring needs a yes to that, then brings everything else back; a scan
+    /// leaves the photos as they are, and once the library has a new place they are all found again.
+    @Test func restoresWithoutTheLibraryOnceConfirmed() throws {
+        let e = try env()
+        try e.settings.set(.backupDestination, e.remote)
+        try e.service.backup()
+        try e.db.writer.write { try $0.execute(sql: "DELETE FROM album") }
+        let moved = e.library.deletingLastPathComponent().appendingPathComponent("moved-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: e.library, to: moved)
+        #expect(throws: BackupError.self) { try e.service.restore(e.remote) }
+        #expect(!FileManager.default.fileExists(atPath: BackupService.stagedURL(e.paths).path))
+        _ = try e.service.restore(e.remote, withoutSources: true)
+        try e.db.writer.close()
+
+        #expect(try BackupService.applyStagedRestore(e.paths))
+        let db = try AppDatabase(path: e.paths.databaseURL.path), settings = SettingsStore(db: db)
+        _ = try BackupService.finishRestore(e.paths, settings: settings)
+        let catalog = CatalogService(db: db, settings: settings)
+        func scan(_ root: URL) throws {
+            _ = try LibraryScanner(db: db, root: root, serverTZ: TimeZone(identifier: "UTC")!).detectChanges(progress: { _, _ in }, isCancelled: { false })
+        }
+        #expect(throws: ScanError.self) { try scan(e.library) }
+        #expect(try catalog.catalog().assets.count == 2 && catalog.catalog().albums.map(\.title) == ["Trip"])
+        try SourceRelocation.relocateLocal(root: Roots.library, to: moved.path, db: db, settings, dataDir: e.paths.dataDir)
+        try scan(moved)
+        #expect(try catalog.catalog().assets.count == 2)
     }
 
     /// A photo in the uploads Trash can still be put back, so it's backed up and restored like the rest.

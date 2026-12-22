@@ -224,7 +224,7 @@ public final class LibraryScanner: @unchecked Sendable {
             try db.writer.write { d in
                 for row in gone {
                     try row.delete(d)
-                    try self.markMissingIfOrphaned(d, assetId: row.assetId)
+                    try self.fileRemoved(d, assetId: row.assetId)
                 }
             }
         }
@@ -616,6 +616,8 @@ public final class LibraryScanner: @unchecked Sendable {
         try new.update(d)
         try EditService.relink(d, from: oldId, to: newId, sizeChanged: old.width != new.width || old.height != new.height)
         try MetadataService.relink(d, from: oldId, to: newId)
+        try VideoTrimService.relink(d, from: old, to: new)
+        try VideoRotationService.relink(d, from: old, to: new)
         // Albums follow the photo to its new content. When another file still has the old content (an
         // identical copy elsewhere), that photo stays in its albums too.
         let oldStillShown = try FileRow.filter(Column("assetId") == oldId).fetchCount(d) > 0
@@ -624,19 +626,26 @@ public final class LibraryScanner: @unchecked Sendable {
             INSERT OR IGNORE INTO album_asset (albumId, assetId, position)
             SELECT albumId, ?, position FROM album_asset WHERE assetId = ?
             """, arguments: [newId, oldId])
-        if !oldStillShown { try d.execute(sql: "DELETE FROM album_asset WHERE assetId = ?", arguments: [oldId]) }
-        // A photo hidden in the Trash stays there when its file is rewritten (an app adding XMP, a Photos
-        // edit). Uploads in the Trash aren't scanned: their files are in the hidden .trash folder.
+        if !oldStillShown {
+            try d.execute(sql: "DELETE FROM album_asset WHERE assetId = ?", arguments: [oldId])
+            try d.execute(sql: "UPDATE album SET coverAssetId = ? WHERE coverAssetId = ?", arguments: [newId, oldId])
+        }
+        // A photo in the Trash stays there, hidden, when its file is rewritten (an app adding XMP, a Photos
+        // edit). An upload's own files there aren't scanned (they are in the hidden .trash folder), but the
+        // same photo can also be in a source.
         try d.execute(sql: """
             INSERT OR IGNORE INTO trash (assetId, trashedAt, virtual, forever)
-            SELECT ?, trashedAt, virtual, forever FROM trash WHERE assetId = ? AND virtual = 1
+            SELECT ?, trashedAt, 1, forever FROM trash WHERE assetId = ?
             """, arguments: [newId, oldId])
-        try markMissingIfOrphaned(d, assetId: oldId)
+        try fileRemoved(d, assetId: oldId)
     }
 
-    func markMissingIfOrphaned(_ d: Database, assetId: String) throws {
+    /// One of the photo's files is gone (or has other content now): the photo is missing when that was
+    /// the last one, else it left a folder. Devices hear of either.
+    func fileRemoved(_ d: Database, assetId: String) throws {
         let remaining = try FileRow.filter(Column("assetId") == assetId).fetchCount(d)
-        guard remaining == 0, var a = try Asset.fetchOne(d, key: assetId), a.missingSince == nil else { return }
+        if remaining > 0 { return try ChangeLog.record(d, entity: "asset", id: assetId, op: "upsert") }
+        guard var a = try Asset.fetchOne(d, key: assetId), a.missingSince == nil else { return }
         a.missingSince = Date()
         try a.update(d)
         try ChangeLog.record(d, entity: "asset", id: assetId, op: "delete")

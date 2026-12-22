@@ -153,7 +153,7 @@ public struct BackupActivity: Codable, Sendable, Equatable {
 }
 
 public enum BackupError: Error, CustomStringConvertible {
-    case busy, noUploadsFolder, cannotRestore([String]), newerDatabase, notADatabase
+    case busy, noUploadsFolder, cannotRestore([String]), sourcesAway([String]), newerDatabase, notADatabase
     /// the uploaded backup didn't check out against the destination's own copy
     case notVerified(String)
     /// the uploads folder has no files although the catalog lists some (its disk isn't mounted)
@@ -164,6 +164,7 @@ public enum BackupError: Error, CustomStringConvertible {
         case .busy: "A backup or restore is already running."
         case .noUploadsFolder: "Choose an uploads folder first (Settings → Photo sources on server → Uploads): restored uploads go there."
         case .cannotRestore(let p): "Can't restore: " + p.joined(separator: " ")
+        case .sourcesAway(let p): "Some photo sources aren't where they were: " + p.joined(separator: " ")
         case .newerDatabase: "This backup was made by a newer version of the server: update it first."
         case .notADatabase: "The backup's database can't be opened."
         case .notVerified(let why): "The backup didn't arrive whole: \(why) It is tried again in an hour."
@@ -177,6 +178,8 @@ public struct BackupInspection: Codable, Sendable, Equatable {
         public var title: String
         public var ok: Bool
         public var detail: String
+        /// Not ok, but no obstacle: a source that isn't where it was. Its photos come back with it.
+        public var warning = false
     }
     public var location: String
     public var manifest: BackupManifest?
@@ -187,7 +190,16 @@ public struct BackupInspection: Codable, Sendable, Equatable {
     /// where restored uploads go
     public var uploadsTarget: String?
     public var checks: [Check]
+    /// Nothing but warnings against it.
     public var canRestore: Bool
+    /// Sources that aren't where they were: restoring needs a yes to going on without them.
+    public var sourcesAway: Bool { checks.contains { !$0.ok && $0.warning } }
+}
+
+extension BackupInspection {
+    /// Why it can't be restored / why it needs a yes first.
+    public var refusal: BackupError { .cannotRestore(checks.filter { !$0.ok && !$0.warning }.map(\.detail)) }
+    public var awayRefusal: BackupError { .sourcesAway(checks.filter { !$0.ok && $0.warning }.map(\.detail)) }
 }
 
 /// Backs up what can't be rebuilt — the database (catalog, albums, edits, people…) and the uploads
@@ -447,7 +459,8 @@ public final class BackupService: @unchecked Sendable {
     // MARK: Restoring
 
     /// Looks at a backup: what it holds, and whether it can be restored here — the database is one
-    /// this server can open, and the folders its photos come from are still where they were.
+    /// this server can open. Folders its photos come from that aren't where they were are only warned
+    /// about: on a new Mac, or after a drive died, albums, edits and uploads must still come back.
     public func inspect(_ location: String) throws -> BackupInspection {
         guard let rclone = rclone() else { throw RcloneError.notInstalled }
         var checks: [BackupInspection.Check] = []
@@ -487,7 +500,7 @@ public final class BackupService: @unchecked Sendable {
         }
         return BackupInspection(location: location, manifest: manifest, databaseBytes: dbEntry?.Size ?? 0, uploadsFiles: uploads.count,
                                 uploadsBytes: uploads.bytes, uploadsTarget: uploadsTarget, checks: checks,
-                                canRestore: !checks.isEmpty && checks.allSatisfy(\.ok))
+                                canRestore: !checks.isEmpty && checks.allSatisfy { $0.ok || $0.warning })
     }
 
     /// Whether a source is still where it was: there, with its sample files at the same paths and sizes.
@@ -498,7 +511,7 @@ public final class BackupService: @unchecked Sendable {
         if s.kind == "local" {
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: s.path, isDirectory: &isDir), isDir.boolValue else {
-                return .init(title: title, ok: false, detail: "\(s.path) isn't there (moved, renamed, or its drive isn't connected).")
+                return .init(title: title, ok: false, detail: "\(s.path) isn't there (moved, renamed, or its drive isn't connected).", warning: true)
             }
             let base = URL(fileURLWithPath: s.path)
             found = Dictionary(s.samples.compactMap { sample in
@@ -507,7 +520,7 @@ public final class BackupService: @unchecked Sendable {
             }, uniquingKeysWith: { a, _ in a })
         } else {
             do { found = try rclone.sizes(in: s.path, files: s.samples.map(\.path)) } catch {
-                return .init(title: title, ok: false, detail: "\(s.path): \(String(describing: error))")
+                return .init(title: title, ok: false, detail: "\(s.path): \(String(describing: error))", warning: true)
             }
         }
         let matching = s.samples.filter { found[$0.path] == $0.size }.count
@@ -515,18 +528,21 @@ public final class BackupService: @unchecked Sendable {
         let ok = s.samples.isEmpty || matching * 10 >= s.samples.count * 8
         return .init(title: title, ok: ok, detail: ok
                      ? "\(s.path): still there (\(matching) of \(s.samples.count) sample files match)."
-                     : "\(s.path): only \(matching) of \(s.samples.count) sample files are where they were. Has the folder moved?")
+                     : "\(s.path): only \(matching) of \(s.samples.count) sample files are where they were. Has the folder moved?", warning: !ok)
     }
 
     /// Restores a backup: checks it, downloads the database and the uploads, and stages the database
     /// to replace the current one when the server restarts (the caller restarts it). The current
-    /// database is kept as library.sqlite.pre-restore-<date>.bak.
-    public func restore(_ location: String) throws -> BackupInspection {
+    /// database is kept as library.sqlite.pre-restore-<date>.bak. `withoutSources`: also when sources
+    /// aren't where they were (scans leave photos of a source that can't be read as they are; it can be
+    /// pointed at its new place in Settings).
+    public func restore(_ location: String, withoutSources: Bool = false) throws -> BackupInspection {
         try begin("restore")
         defer { end() }
         phase("Checking the backup")
         let inspection = try inspect(location)
-        guard inspection.canRestore else { throw BackupError.cannotRestore(inspection.checks.filter { !$0.ok }.map(\.detail)) }
+        guard inspection.canRestore else { throw inspection.refusal }
+        guard withoutSources || !inspection.sourcesAway else { throw inspection.awayRefusal }
         guard let rclone = rclone() else { throw RcloneError.notInstalled }
 
         let staged = Self.stagedURL(paths)

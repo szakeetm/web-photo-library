@@ -461,7 +461,7 @@ import UniformTypeIdentifiers
                 #expect(res.status == .badRequest)
             }
         }
-        #expect(apiVersion == 8)
+        #expect(apiVersion == 9)
     }
 
     @Test func concurrentSameContentUploadsWriteOneCopy() async throws {

@@ -2,8 +2,8 @@
 	import { modal } from '#lib/focusTrap.ts';
 	import { formatBytes } from '#lib/format.ts';
 	// Restoring a backup: choose where it is (any rclone location), see what it holds and whether
-	// it can be restored here (the database opens with this server, the library folders it points at
-	// are still where they were), then restore — the server downloads it and restarts with it.
+	// it can be restored here (the database opens with this server; library folders that aren't where
+	// they were are warned about), then restore — the server downloads it and restarts with it.
 	import { onDestroy } from 'svelte';
 	import { api, type BackupInspection, type BackupStatus } from '#lib/api.ts';
 	import { repeat } from '#lib/repeat.ts';
@@ -21,6 +21,9 @@
 	let phase = $state<'choose' | 'restoring' | 'restarting'>('choose');
 	let status = $state<BackupStatus | null>(null);
 	let confirmText = $state('');
+	/** Sources that aren't where they were: restoring goes on without them once this is ticked. */
+	const away = $derived(inspection?.checks.some((c) => c.warning) ?? false);
+	let goWithout = $state(false);
 	let stop: (() => void) | undefined;
 	onDestroy(() => stop?.());
 
@@ -33,6 +36,7 @@
 		checking = true;
 		error = '';
 		inspection = null;
+		goWithout = false;
 		try {
 			const found = await api.inspectBackup(location);
 			if (seq === inspectSeq) inspection = found;
@@ -52,7 +56,7 @@
 		starting = true;
 		error = '';
 		try {
-			status = await api.restoreBackup(location);
+			status = await api.restoreBackup(location, away && goWithout);
 			phase = 'restoring';
 			watch();
 		} catch (e) {
@@ -122,8 +126,8 @@
 			{/if}
 			<ul class="checks">
 				{#each inspection.checks as c (c.title + c.detail)}
-					<li class:bad={!c.ok}>
-						<span class="mark">{c.ok ? '✓' : '✗'}</span>
+					<li class:bad={!c.ok && !c.warning} class:away={c.warning}>
+						<span class="mark">{c.ok ? '✓' : c.warning ? '!' : '✗'}</span>
 						<div><strong>{c.title}</strong> <span class="muted">{c.detail}</span></div>
 					</li>
 				{/each}
@@ -134,6 +138,15 @@
 					<code>.pre-restore</code> copy. Uploads in the backup are copied back; nothing is deleted. The server restarts, then scans the
 					library for changes made since.
 				</p>
+				{#if away}
+					<label class="confirm">
+						<input type="checkbox" bind:checked={goWithout} />
+						<span
+							>Restore without the photo sources marked “!”. Albums, edits and uploads come back; the photos in those sources can't be
+							opened until you connect them again or, for a moved folder, choose its new place in Settings → Photo sources on server.</span
+						>
+					</label>
+				{/if}
 				<label class="confirm"
 					>Type <strong>restore</strong> to confirm
 					<input bind:value={confirmText} autocapitalize="off" spellcheck="false" />
@@ -143,7 +156,7 @@
 		{#if error}<p class="error">{error}</p>{/if}
 		<div class="buttons">
 			<button class="btn" onclick={onClose}>Cancel</button>
-			<button class="btn danger" disabled={!inspection?.canRestore || confirmText.trim().toLowerCase() !== 'restore'} onclick={restore}
+			<button class="btn danger" disabled={!inspection?.canRestore || (away && !goWithout) || confirmText.trim().toLowerCase() !== 'restore'} onclick={restore}
 				>Restore</button
 			>
 		</div>
@@ -248,6 +261,12 @@
 	.checks li.bad .mark,
 	.checks li.bad strong {
 		color: var(--danger);
+	}
+	.checks li.away .mark {
+		color: var(--fg);
+	}
+	.confirm input[type='checkbox'] {
+		flex: none;
 	}
 	.warn {
 		font-size: 13px;

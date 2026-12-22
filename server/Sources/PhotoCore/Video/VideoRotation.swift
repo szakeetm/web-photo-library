@@ -43,6 +43,16 @@ public final class VideoRotationService: Sendable {
         }
     }
 
+    /// The video's content changed (same file): its rotation follows it, unless its picture has another
+    /// size now (the tool that rewrote it may have turned it).
+    static func relink(_ d: Database, from old: Asset, to new: Asset) throws {
+        guard new.kind == "video", old.width == new.width, old.height == new.height else { return }
+        try d.execute(sql: """
+            INSERT OR IGNORE INTO video_rotation (assetId, turns, createdAt)
+            SELECT ?, turns, createdAt FROM video_rotation WHERE assetId = ?
+            """, arguments: [new.id, old.id])
+    }
+
     /// Quarter turns clockwise (0 when not turned).
     public func turns(id: String) throws -> Int {
         try db.writer.read { try Int.fetchOne($0, sql: "SELECT turns FROM video_rotation WHERE assetId = ?", arguments: [id]) } ?? 0

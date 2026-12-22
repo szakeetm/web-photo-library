@@ -142,7 +142,7 @@ scripts/test-server.sh        # server tests
 cd web && npm test            # web unit tests
 cd web && npm run dev         # Vite dev server, proxies /api to 127.0.0.1:8787
 scripts/gen-shaders.sh        # after editing shaders/edit.wgsl (needs naga)
-scripts/deploy.sh [ref]       # build a git ref in deployed/ and restart the server on 8787 with it
+scripts/deploy.sh [ref]       # build and test a git ref in deployed/, then restart the server on 8787 with it
 demo/take-screenshots.sh      # README screenshots from the demo library
 tools/geonames/build.sh       # refresh the offline place table
 PHOTOSERVER_HOME=/tmp/ps2 PORT=8799 WEB_ROOT=/tmp/web2 server/.build/release/PhotoServer   # second instance
@@ -152,6 +152,12 @@ PHOTOSERVER_HOME=/tmp/ps2 PORT=8799 WEB_ROOT=/tmp/web2 server/.build/release/Pho
 (a test fails when it is stale), and both sides render the `shaders/fixtures` recipes against the
 same golden images, within 1/255 (`UPDATE_GOLDENS=1 scripts/test-server.sh --filter EditRender`
 after an intended change).
+
+The web app's types for the server's responses (`web/src/lib/api.ts`) are checked against samples the
+server's tests write (`web/src/lib/contract.fixture.ts`; a test fails when they are stale). After an
+intended change: `UPDATE_CONTRACT=1 scripts/test-server.sh --filter Contract`, then `npm run check`. A new
+database table with an `assetId` has to say in `AssetTables` what happens to its rows when a file is
+rewritten; a test names one that doesn't.
 
 | | |
 |---|---|

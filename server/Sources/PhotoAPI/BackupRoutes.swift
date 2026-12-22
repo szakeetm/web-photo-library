@@ -36,6 +36,8 @@ extension APIRoutes {
     }
     struct BackupPatch: Decodable { var enabled: Bool?; var destination: String?; var intervalHours: Int? }
     struct LocationBody: Decodable { let location: String }
+    /// `withoutSources`: also when photo sources are not where they were.
+    struct RestoreBody: Decodable { let location: String; let withoutSources: Bool? }
     struct PathBody: Decodable { let path: String }
     struct Folders: Encodable { let path: String; let folders: [String] }
 
@@ -277,7 +279,7 @@ extension APIRoutes {
 
         // Restores a backup in the background, then restarts the server with it.
         api.post("backup/restore") { req, ctx in
-            let body = try await req.decode(as: LocationBody.self, context: ctx)
+            let body = try await req.decode(as: RestoreBody.self, context: ctx)
             if let refused = LocalClient.refusal(forPath: body.location, req, settings: services.settings) { return refused }
             if services.dataLocationMissing { return errorResponse(.conflict, "The data location is unavailable.") }
             if services.jobs.current() != nil { return Self.jobsBusy }
@@ -285,12 +287,14 @@ extension APIRoutes {
             // the checks run first, so a backup that can't be restored is refused right away
             let inspection = try await offCooperativePool { try backup.inspect(body.location) }
             guard inspection.canRestore else {
-                return errorResponse(.conflict, BackupError.cannotRestore(inspection.checks.filter { !$0.ok }.map(\.detail)).description)
+                return errorResponse(.conflict, inspection.refusal.description)
             }
+            let withoutSources = body.withoutSources ?? false
+            guard withoutSources || !inspection.sourcesAway else { return errorResponse(.conflict, inspection.awayRefusal.description) }
             restoreError.set(nil)
             Thread.detachNewThread {
                 do {
-                    _ = try backup.restore(body.location)   // checked above (inspection)
+                    _ = try backup.restore(body.location, withoutSources: withoutSources)   // checked above (inspection)
                     services.restartSoon()
                 } catch {
                     restoreError.set(String(describing: error))

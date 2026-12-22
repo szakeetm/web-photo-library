@@ -7,7 +7,11 @@
 # Two test processes at a time (-j 2) unless -j is given: with Command Line Tools (no Xcode), full
 # parallelism makes the Swift Testing macro plugin fail to load at random ("plugin for module
 # 'TestingMacros' not found"); the build is retried when that is the only problem.
+#
+# At most half as many tests at once as there are cores: tests block their thread while Apple's image and
+# Vision frameworks work, and when they hold every thread of Swift's shared pool, all wait forever.
 cd "$(dirname "$0")/../server" || exit 1
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(( ($(sysctl -n hw.ncpu) + 1) / 2 ))}"
 args=("$@")
 [[ " $* " == *" -j "* || " $* " == *" --jobs "* ]] || args=(-j 2 "${args[@]}")
 mkdir -p .build

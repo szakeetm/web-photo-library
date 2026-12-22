@@ -100,15 +100,19 @@ public enum LiveAnalysis {
         return "o"
     }
 
-    /// The same rule in SQL, over `live_analysis la` and the asset `a` (for the catalog).
+    /// The same rule in SQL, over `live_analysis la` and the asset `a` (for the catalog). A clip that
+    /// couldn't be read has no category ("Not sorted yet"): nothing says it is an Object.
     static let categorySQL = """
         CASE WHEN la.assetId IS NULL THEN NULL
+             WHEN la.failed AND NOT EXISTS (SELECT 1 FROM face fc WHERE fc.assetId = a.id) THEN NULL
              WHEN la.faces > 0 OR la.hands > 0 OR la.animal >= \(animalMin) OR la.people >= \(peopleMin)
                   OR EXISTS (SELECT 1 FROM face fc WHERE fc.assetId = a.id) THEN 'p'
              WHEN la.scene >= \(sceneMin) THEN 's'
              ELSE 'o' END
         """
 
+    /// `findings` nil: the clip is there but can't be read, so it isn't tried again. (One that can't be
+    /// had now — its drive or remote is away — isn't stored at all: it is still pending.)
     public static func store(_ d: Database, assetId: String, findings f: Findings?) throws {
         try d.execute(sql: """
             INSERT OR REPLACE INTO live_analysis (assetId, version, faces, hands, people, animal, scene, labels, failed)

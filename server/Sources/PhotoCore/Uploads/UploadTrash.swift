@@ -23,8 +23,9 @@ public struct TrashItem: Codable, Sendable {
 /// The Trash for deleted uploads, kept in the uploads folder itself: deleting moves a photo's files
 /// to `<uploads>/.trash/<id>/<original path>` (hidden, so scans ignore it) and hides the photo.
 /// Restoring moves them back; deleting for good (only by hand) removes them from disk.
-/// Photos with any file outside the uploads folder (i.e. in the library) are refused, so the
-/// library is never touched.
+/// Photos with any file outside the uploads folder (i.e. in the library) are refused. The same photo may
+/// turn up in another source while its upload is in the Trash: then only the upload's files are put back
+/// or deleted (and the photo stays in the Trash, hidden). The library is never touched.
 public enum UploadTrash {
     public static let dirName = ".trash"
 
@@ -55,7 +56,7 @@ public enum UploadTrash {
         let inTrash = Set(try db.writer.read { try String.fetchAll($0, sql: "SELECT assetId FROM trash WHERE virtual = 0") })
         let ids = Array(Set(ids).intersection(inTrash))
         guard !ids.isEmpty else { return [] }
-        let (files, motions) = try check(ids: ids, db: db, requireFiles: false)
+        let (files, motions, _) = try uploadParts(ids: ids, db: db)
         let root = try rootURL(uploadsRoot)
         try relocate(files: files, motions: motions, root: root, db: db) { id, rel in
             freeRel(originalRel(id, rel), root: root)
@@ -85,7 +86,8 @@ public enum UploadTrash {
         }
     }
 
-    /// Deletes photos in the Trash from disk (all of them when `ids` is nil). Others are ignored.
+    /// Deletes photos in the Trash from disk (all of them when `ids` is nil). Others are ignored. Returns
+    /// those gone for good: one that is also in another source stays in the Trash, hidden.
     public static func deleteForever(ids: [String]?, db: AppDatabase, uploadsRoot: URL) throws -> [String] {
         let inTrash = Set(try db.writer.read { try String.fetchAll($0, sql: "SELECT assetId FROM trash WHERE virtual = 0") })
         let chosen = ids.map { Set($0).intersection(inTrash) } ?? inTrash
@@ -93,12 +95,12 @@ public enum UploadTrash {
     }
 
     /// The photos' files and catalog rows, after checking every one is an upload.
-    static func check(ids: [String], db: AppDatabase, requireFiles: Bool = true) throws -> ([FileRow], [MotionRow]) {
+    static func check(ids: [String], db: AppDatabase) throws -> ([FileRow], [MotionRow]) {
         try db.writer.read { d -> ([FileRow], [MotionRow]) in
             var files: [FileRow] = []
             for id in ids {
                 let rows = try FileRow.filter(Column("assetId") == id).fetchAll(d)
-                guard !rows.isEmpty || !requireFiles else { throw UploadDeleteError.notFound(id) }
+                guard !rows.isEmpty else { throw UploadDeleteError.notFound(id) }
                 if let outside = rows.first(where: { $0.root != Roots.uploads }) {
                     throw UploadDeleteError.notAnUpload((outside.relPath as NSString).lastPathComponent)
                 }
@@ -109,6 +111,16 @@ public enum UploadTrash {
                 throw UploadDeleteError.notAnUpload((outside.relPath as NSString).lastPathComponent)
             }
             return (files, motions)
+        }
+    }
+
+    /// The files in the uploads folder of photos in the Trash (some may have vanished), and which of the
+    /// photos also have files in other sources.
+    static func uploadParts(ids: [String], db: AppDatabase) throws -> (files: [FileRow], motions: [MotionRow], elsewhere: Set<String>) {
+        try db.writer.read { d in
+            let files = try FileRow.filter(ids.contains(Column("assetId"))).fetchAll(d)
+            let motions = try MotionRow.filter(ids.contains(Column("assetId")) && Column("root") == Roots.uploads).fetchAll(d)
+            return (files.filter { $0.root == Roots.uploads }, motions, Set(files.filter { $0.root != Roots.uploads }.map(\.assetId)))
         }
     }
 
@@ -218,12 +230,13 @@ public enum UploadTrash {
         }
     }
 
-    /// Deletes the files from disk, then the photos leave the catalog.
+    /// Deletes the files from disk, then the photos leave the catalog (those also in another source stay
+    /// in the Trash as hidden photos).
     static func purge(ids: [String], db: AppDatabase, uploadsRoot: URL) throws -> [String] {
         let ids = Array(Set(ids))
         guard !ids.isEmpty else { return [] }
         let root = try rootURL(uploadsRoot)
-        let (files, motions) = try check(ids: ids, db: db, requireFiles: false)  // a file may have vanished meanwhile
+        let (files, motions, elsewhere) = try uploadParts(ids: ids, db: db)
         var urls: [URL] = []
         for f in files {
             urls.append(try inside(root, f.relPath))
@@ -243,9 +256,16 @@ public enum UploadTrash {
             if !original.isEmpty { removeEmptyDirs(from: root.appendingPathComponent(original), upTo: root) }
         }
 
+        let gone = ids.filter { !elsewhere.contains($0) }
         // 2. Catalog: the photos, their album memberships, edits, faces, clips; then emptied folders.
         try db.writer.write { d in
-            try AssetPurge.purge(ids, d)
+            try AssetPurge.purge(gone, d)
+            for f in files where elsewhere.contains(f.assetId) { try f.delete(d) }
+            for m in motions where elsewhere.contains(m.assetId) { try m.delete(d) }
+            for id in elsewhere {
+                try d.execute(sql: "UPDATE trash SET virtual = 1 WHERE assetId = ?", arguments: [id])
+                try ChangeLog.record(d, entity: "asset", id: id, op: "update")
+            }
 
             var candidates = Set(files.map(\.folderId))
             while !candidates.isEmpty {
@@ -262,6 +282,6 @@ public enum UploadTrash {
                 candidates = parents
             }
         }
-        return ids
+        return gone
     }
 }

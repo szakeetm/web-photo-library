@@ -84,4 +84,46 @@ import Testing
         _ = try PhotoTrash.restore(ids: [e.libId], db: e.db, uploadsRoot: e.uploads)
         #expect(try e.visible() == [e.libId])
     }
+
+    /// An upload in the Trash whose photo then turns up in the library too (say, a Takeout export).
+    func trashedUploadAlsoInTheLibrary() throws -> Env {
+        let e = try env()
+        let upload = e.uploads.appendingPathComponent("phone-uploads/b.jpg")
+        let copy = try Data(contentsOf: upload)
+        _ = try PhotoTrash.trash(ids: [e.upId, e.libId], db: e.db, uploadsRoot: e.uploads)
+        try copy.write(to: e.library.appendingPathComponent("Trip/b.jpg"))
+        try e.rescan()
+        #expect(try e.visible().isEmpty)   // still deleted
+        return e
+    }
+
+    @Test func aTrashedUploadAlsoInTheLibraryCanBeRestored() throws {
+        let e = try trashedUploadAlsoInTheLibrary()
+        #expect(try PhotoTrash.restore(ids: [e.upId], db: e.db, uploadsRoot: e.uploads) == [e.upId])
+        #expect(try e.visible() == [e.upId])
+        for f in [e.uploads.appendingPathComponent("phone-uploads/b.jpg"), e.library.appendingPathComponent("Trip/b.jpg")] {
+            #expect(FileManager.default.fileExists(atPath: f.path))
+        }
+    }
+
+    @Test func emptyingTheTrashDeletesOnlyTheUploadsCopy() throws {
+        let e = try trashedUploadAlsoInTheLibrary()
+        let inLibrary = e.library.appendingPathComponent("Trip/b.jpg")
+        #expect(try PhotoTrash.deleteForever(ids: nil, db: e.db, uploadsRoot: e.uploads).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: inLibrary.path))
+        #expect(!FileManager.default.fileExists(atPath: e.uploads.appendingPathComponent(UploadTrash.dirName).path))
+        // it is a library photo in the Trash now: hidden, restorable
+        #expect(try PhotoTrash.list(db: e.db).first { $0.asset.id == e.upId }?.virtual == true)
+        _ = try PhotoTrash.restore(ids: [e.upId], db: e.db, uploadsRoot: e.uploads)
+        #expect(try e.visible() == [e.upId])
+    }
+
+    @Test func aTrashedUploadStaysDeletedWhenItsLibraryCopyIsRewritten() throws {
+        let e = try trashedUploadAlsoInTheLibrary()
+        let inLibrary = e.library.appendingPathComponent("Trip/b.jpg")
+        Fixtures.writeJPEG(to: inLibrary, color: (0.2, 0.4, 0.6))
+        try AssetTablesTests.touch(inLibrary)
+        try e.rescan()
+        #expect(try e.visible().isEmpty)
+    }
 }

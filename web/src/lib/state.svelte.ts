@@ -10,7 +10,7 @@ import { OfflineError, queued } from './changeQueue.svelte';
 import { outbox, applyToAlbums, applyToAssets, opKeys, type Entry, type Goal, type Op } from './outbox.svelte';
 import { hint } from './hint.svelte';
 export { mayChange, isChanging, queued, changesSettled, reportError, pendingOps, OfflineError } from './changeQueue.svelte';
-import { loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot } from './replica';
+import { catchUp, loadReplica, mergeAlbums, mergeAssets, saveDelta, saveSnapshot, type Replica } from './replica';
 import { db, type CatalogMeta } from './db';
 import { openOutboxStore } from './outboxStore';
 import { keepBlock } from './libraryBlock';
@@ -166,17 +166,22 @@ class AppState {
 		]);
 		this.fmt = heic ? 'heic' : 'jpeg';
 		if (replica) {
-			this.meta = replica.meta;
-			this.assets = withPending(sortByLocalTime(replica.assets));
-			this.folders = replica.folders;
-			this.serverAlbums = replica.albums;
-			this.albums = applyToAlbums(replica.albums, outbox.entries);
-			this.people = replica.people;
-			this.places = replica.places;
+			this.show(replica);
 			this.loaded = true;
 			keepBlock();
 		}
 		return { synced: this.reload(true) };
+	}
+
+	/** Shows a device copy, with the changes still waiting on top. */
+	private show(replica: Replica) {
+		this.meta = replica.meta;
+		this.assets = withPending(sortByLocalTime(replica.assets));
+		this.folders = replica.folders;
+		this.serverAlbums = replica.albums;
+		this.albums = applyToAlbums(replica.albums, outbox.entries);
+		this.people = replica.people;
+		this.places = replica.places;
 	}
 
 	/** Brings the catalog up to date with the server (delta when possible). Concurrent calls coalesce.
@@ -248,8 +253,12 @@ class AppState {
 					this.albums = applyToAlbums(albums, outbox.entries);
 					if (delta.people) this.people = delta.people;
 					if (delta.places) this.places = delta.places;
+					const base = this.meta!;
 					this.meta = { format: delta.format, catalogId: delta.catalogId, seq: delta.seq, hashes: delta.hashes ?? this.meta!.hashes };
-					await saveDelta(delta, albums).catch(() => {});
+					// The device copy missed an earlier change (its save failed, e.g. no space left): it is
+					// brought up to date from the state it is in, or stays there, never with a gap.
+					const kept = await saveDelta(delta, albums, base).catch(() => true);
+					if (!kept) await catchUp((m) => api.changes(m.seq, m.catalogId, m.hashes)).catch(() => false);
 				}
 			} else {
 				this.download = { received: 0, total: 0 };
@@ -290,11 +299,12 @@ class AppState {
 		this.albums = applyToAlbums(this.serverAlbums, outbox.entries);
 	}
 
-	/** After waiting changes were refused: the photos as the device copy has them plus those still waiting. */
+	/** After waiting changes were refused: everything as the device copy has it, plus the changes still
+	 *  waiting. All of it, its `seq` too: a copy that fell behind is then synced from where it is. */
 	async resetFromReplica() {
 		const replica = await loadReplica(CATALOG_FORMAT).catch(() => null);
-		if (replica) this.assets = withPending(sortByLocalTime(replica.assets));
-		this.showAlbums();
+		if (replica && replica.meta.catalogId === this.meta?.catalogId) this.show(replica);
+		else this.showAlbums();
 	}
 
 	/** Replaces one asset in memory (e.g. right after an edit), ahead of the next sync. */

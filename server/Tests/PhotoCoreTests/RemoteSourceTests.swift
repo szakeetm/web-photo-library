@@ -228,7 +228,7 @@ struct RemoteSourceTests {
         // the remote folder moved
         try FileManager.default.moveItem(at: e.remote, to: e.remote.deletingLastPathComponent().appendingPathComponent("moved-\(UUID().uuidString)"))
         let bad = try backup.inspect(dest)
-        #expect(!bad.canRestore && bad.checks.contains { $0.title.hasPrefix("Source") && !$0.ok }, "\(bad.checks)")
+        #expect(bad.sourcesAway && bad.checks.contains { $0.title.hasPrefix("Source") && !$0.ok && $0.warning }, "\(bad.checks)")
     }
 
     @Test func removingASourceForgetsItsPhotos() throws {

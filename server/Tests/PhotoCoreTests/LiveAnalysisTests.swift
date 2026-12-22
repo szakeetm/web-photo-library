@@ -39,11 +39,11 @@ import GRDB
         try db.writer.write { d in
             try LiveAnalysis.store(d, assetId: a, findings: F(scene: 0.8))
             try LiveAnalysis.store(d, assetId: b, findings: F())
-            try LiveAnalysis.store(d, assetId: c, findings: nil)   // unreadable: done, an Object
+            try LiveAnalysis.store(d, assetId: c, findings: nil)   // unreadable: done, not sorted
         }
         #expect(try lc(a) == "s")
         #expect(try lc(b) == "o")
-        #expect(try lc(c) == "o")
+        #expect(try lc(c) == nil)
         #expect(try LiveAnalysis.pending(db).isEmpty)
         #expect(try LiveAnalysis.counts(db) == (3, 3))
 
@@ -74,6 +74,34 @@ import GRDB
         #expect(frames.count == 3 && frames.allSatisfy { $0.width == 640 && $0.height == 480 })
         let first = try LiveAnalysis.analyze(clip: clip)
         for _ in 0..<3 { #expect(try LiveAnalysis.analyze(clip: clip) == first) }
+    }
+
+    /// Clips whose drive isn't connected stay pending (they are not Objects); one that is there but can't
+    /// be read is done.
+    @Test func clipsThatAreAwayAreTriedAgainLater() throws {
+        let library = Fixtures.tempDir(), db = try AppDatabase.inMemory(), settings = SettingsStore(db: db)
+        try settings.set(.libraryPath, library.path)
+        let bad = library.appendingPathComponent("bad.mov")
+        try Data("not a movie".utf8).write(to: bad)
+        let mtime = (try FileManager.default.attributesOfItem(atPath: bad.path)[.modificationDate] as! Date).timeIntervalSince1970
+        try db.writer.write { d in
+            func add(_ id: String, _ root: String, _ rel: String, _ size: Int, _ mtime: Double) throws {
+                try Asset.placeholder(id: id).insert(d)
+                try d.execute(sql: "INSERT INTO motion (assetId, root, relPath, size, mtime) VALUES (?, ?, ?, ?, ?)", arguments: [id, root, rel, size, mtime])
+            }
+            for i in 0..<8 { try add("away\(i)", "folder-1", "\(i).mov", 10, 0) }
+            try add("bad", Roots.library, "bad.mov", 11, mtime)
+        }
+        let store = DerivativeStore(cacheDir: Fixtures.tempDir())
+        let runner = JobRunner(db: db, settings: settings, derivatives: { store })
+        for _ in 0..<2 {   // the second pass tries them again, and ends too
+            let id = runner.enqueue(.liveAnalysis)
+            runner.waitUntilIdle()
+            #expect(runner.job(id: id)?.state == "done")
+            #expect(runner.job(id: id)?.message?.contains("8 not available now") == true)
+            #expect(try Set(LiveAnalysis.pending(db)) == Set((0..<8).map { "away\($0)" }))
+        }
+        #expect(try db.writer.read { try Bool.fetchOne($0, sql: "SELECT failed FROM live_analysis WHERE assetId = 'bad'") } == true)
     }
 
     @Test func unreadableClipThrows() throws {

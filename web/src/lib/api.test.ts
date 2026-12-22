@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { thumbUrl, previewUrl, originalUrl, api } from './api';
+import { serverApiVersion, serverCatalogFormat } from './contract.fixture';
 
 describe('api urls', () => {
 	it('builds thumbnail urls with edit version and format', () => {
@@ -18,8 +19,9 @@ describe('video urls', () => {
 		expect(videoUrl('ab', true)).toBe('/api/assets/ab/video?original=1');
 		expect(videoStatusUrl('ab')).toBe('/api/assets/ab/video/status');
 		expect(motionUrl('ab')).toBe('/api/assets/ab/motion');
-		expect(CLIENT_API_VERSION).toBe(8);
-		expect(CATALOG_FORMAT).toBe(14);
+		// the versions the server has (contract.fixture.ts is written by its tests)
+		expect(CLIENT_API_VERSION).toBe(serverApiVersion);
+		expect(CATALOG_FORMAT).toBe(serverCatalogFormat);
 		vi.doUnmock('./platform');
 	});
 

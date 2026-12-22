@@ -43,27 +43,54 @@ export async function saveSnapshot(snap: CatalogSnapshot) {
 	await tx.done;
 }
 
-/** Stores a delta; `albums` is the merged album list (deltas only carry the changed albums). */
-export async function saveDelta(delta: CatalogDelta, albums: CatalogAlbum[]) {
+/** Stores a delta made for the state `base`; `albums` is the merged album list (deltas only carry the
+ *  changed albums). False, and nothing is stored, when the stored copy is older than `base` (an earlier
+ *  save failed): it would claim this delta's `seq` while missing what came before. See `catchUp`. */
+export async function saveDelta(delta: CatalogDelta, albums: CatalogAlbum[], base: Pick<CatalogMeta, 'catalogId' | 'seq'>): Promise<boolean> {
 	const d = await db();
 	const tx = d.transaction(['meta', 'assets'], 'readwrite');
+	const meta = tx.objectStore('meta');
+	const stored = (await meta.get('catalog')) as CatalogMeta | undefined;
+	if (!stored || stored.format !== delta.format || stored.catalogId !== delta.catalogId || base.catalogId !== delta.catalogId || stored.seq < base.seq) {
+		await tx.done;
+		return false;
+	}
+	// another tab stored a later state already
+	if (stored.seq > delta.seq) {
+		await tx.done;
+		return true;
+	}
 	const assets = tx.objectStore('assets');
 	for (const a of delta.assets) assets.put(a);
 	for (const id of delta.deleted) assets.delete(id);
-	const meta = tx.objectStore('meta');
-	const stamp = stampAfter(
-		(await meta.get(BLOCK_FOR)) as BlockStamp | undefined,
-		(await meta.get('catalog')) as CatalogMeta | undefined,
-		delta
-	);
+	const stamp = stampAfter((await meta.get(BLOCK_FOR)) as BlockStamp | undefined, stored, delta);
 	if (stamp) meta.put(stamp, BLOCK_FOR);
 	else meta.delete(BLOCK_FOR);
 	if (delta.folders) meta.put(delta.folders, 'folders');
 	if (delta.albums?.length || delta.deletedAlbums?.length) meta.put(albums, 'albums');
 	if (delta.people) meta.put(delta.people, 'people');
 	if (delta.places) meta.put(delta.places, 'places');
-	meta.put({ format: delta.format, catalogId: delta.catalogId, seq: delta.seq, hashes: delta.hashes } satisfies CatalogMeta, 'catalog');
+	// a list the delta left out is still the stored one, so it keeps the stored digest
+	const hashes = delta.hashes && {
+		folders: delta.folders || !stored.hashes ? delta.hashes.folders : stored.hashes.folders,
+		people: delta.people || !stored.hashes ? delta.hashes.people : stored.hashes.people,
+		places: delta.places || !stored.hashes ? delta.hashes.places : stored.hashes.places
+	};
+	meta.put({ format: delta.format, catalogId: delta.catalogId, seq: delta.seq, hashes } satisfies CatalogMeta, 'catalog');
 	await tx.done;
+	return true;
+}
+
+/** Brings a stored copy that fell behind (a save failed) up to date, from the state it is really in.
+ *  False when it can't be: the next launch then starts from that older state, or downloads everything. */
+export async function catchUp(changes: (since: CatalogMeta) => Promise<CatalogDelta>): Promise<boolean> {
+	const d = await db();
+	const stored = (await d.get('meta', 'catalog')) as CatalogMeta | undefined;
+	if (!stored) return false;
+	const delta = await changes(stored);
+	if (delta.reset || delta.format !== stored.format) return false;
+	const albums = ((await d.get('meta', 'albums')) as CatalogAlbum[] | undefined) ?? [];
+	return saveDelta(delta, mergeAlbums(albums, delta), stored);
 }
 
 /** Applies a delta to an in-memory asset list (order is restored by the caller). */

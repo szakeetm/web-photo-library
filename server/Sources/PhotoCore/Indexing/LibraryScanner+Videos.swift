@@ -155,7 +155,7 @@ extension LibraryScanner {
             }
             if let old {
                 try old.delete(d)
-                try self.markMissingIfOrphaned(d, assetId: old.assetId)
+                try self.fileRemoved(d, assetId: old.assetId)
             }
         }
         if !duplicate { report.liveMotion += 1 }
@@ -185,7 +185,7 @@ extension LibraryScanner {
                 }
                 // the still has its clip already (a duplicate): the video goes either way
                 try d.execute(sql: "DELETE FROM file WHERE id = ?", arguments: [r["fileId"] as Int64])
-                try markMissingIfOrphaned(d, assetId: r["videoId"])
+                try fileRemoved(d, assetId: r["videoId"])
             }
             return attached
         }

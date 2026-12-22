@@ -5,7 +5,7 @@ import { readBody, serverDown } from './http';
 export type ImageFmt = 'heic' | 'jpeg';
 
 /** API contract version this client was built against. Must equal the server's `apiVersion`; otherwise the app must update. */
-export const CLIENT_API_VERSION = 8;
+export const CLIENT_API_VERSION = 9;
 /** Catalog payload format this client understands. */
 export const CATALOG_FORMAT = 14;
 
@@ -519,7 +519,8 @@ export interface BackupInspection {
 	uploadsFiles: number;
 	uploadsBytes: number;
 	uploadsTarget: string | null;
-	checks: { title: string; ok: boolean; detail: string }[];
+	/** `warning`: not ok, but it can be restored all the same (a photo source that isn't where it was) */
+	checks: { title: string; ok: boolean; detail: string; warning: boolean }[];
 	canRestore: boolean;
 }
 
@@ -798,8 +799,9 @@ export const api = {
 		call<BackupStatus>('/api/backup', { method: 'PUT', body: JSON.stringify(patch) }),
 	runBackup: () => call<BackupStatus>('/api/backup/run', { method: 'POST' }),
 	inspectBackup: (location: string) => call<BackupInspection>(`/api/backup/inspect?location=${encodeURIComponent(location)}`),
-	restoreBackup: (location: string) =>
-		call<BackupStatus>('/api/backup/restore', { method: 'POST', body: JSON.stringify({ location }) }),
+	/** `withoutSources`: also when photo sources aren't where they were. */
+	restoreBackup: (location: string, withoutSources: boolean) =>
+		call<BackupStatus>('/api/backup/restore', { method: 'POST', body: JSON.stringify({ location, withoutSources }) }),
 	rcloneRemotes: () => call<string[]>('/api/rclone/remotes'),
 	rcloneFolders: (path: string) => call<{ path: string; folders: string[] }>(`/api/rclone/folders?path=${encodeURIComponent(path)}`),
 	rcloneMakeFolder: (path: string) =>

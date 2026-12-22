@@ -1,19 +1,39 @@
 import Foundation
 import GRDB
 
+/// Every table with rows of a photo (an `assetId`), and what happens to them when the photo's file gets
+/// new content (a tool rewrote it): the photo is then another asset, see `LibraryScanner.relink`.
+/// Purging a photo deletes its rows from all of them. A new table must be added here: a test compares
+/// this with the database, and checks that what is `carried` really is.
+enum AssetTables {
+    enum OnNewContent {
+        /// what the user did: follows the photo to its new content
+        case carried
+        /// worked out from the file: made again for the new content
+        case rebuilt
+        /// where the files are: written by the scan itself
+        case location
+    }
+    static let all: [(name: String, onNewContent: OnNewContent)] = [
+        ("album_asset", .carried), ("edit", .carried), ("meta_edit", .carried), ("trash", .carried),
+        ("video_trim", .carried), ("video_rotation", .carried),
+        // (faces are found again and matched to the people by likeness; corrections made by hand aren't kept)
+        ("face", .rebuilt), ("asset_text", .rebuilt), ("asset_print", .rebuilt), ("search_index", .rebuilt),
+        ("live_analysis", .rebuilt),
+        ("motion", .location), ("file", .location),
+    ]
+}
+
 /// Forgets photos completely: their album memberships, edits, adjusted dates, trims and rotations, faces, recognised
 /// objects and text, fingerprints, Live Photo clip and Trash entry go with them. Their files aren't
 /// touched (the caller deletes cached images).
 public enum AssetPurge {
-    static let tables = ["album_asset", "edit", "face", "motion", "asset_text", "asset_print", "video_trim", "video_rotation",
-                         "meta_edit", "trash", "search_index", "live_analysis", "file"]
-
     public static func purge(_ ids: [String], _ d: Database) throws {
         guard !ids.isEmpty else { return }
         let json = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
         for a in ids { try ChangeLog.record(d, entity: "asset", id: a, op: "delete") }
         try ChangeLog.recordAlbums(d, containing: ids)
-        for t in tables { try d.execute(sql: "DELETE FROM \(t) WHERE assetId IN (SELECT value FROM json_each(?))", arguments: [json]) }
+        for t in AssetTables.all { try d.execute(sql: "DELETE FROM \(t.name) WHERE assetId IN (SELECT value FROM json_each(?))", arguments: [json]) }
         try d.execute(sql: "DELETE FROM asset WHERE id IN (SELECT value FROM json_each(?))", arguments: [json])
     }
 

@@ -58,6 +58,16 @@ public final class VideoTrimService: Sendable {
         }
     }
 
+    /// The video's content changed (same file): its trim follows it, unless it has another length now
+    /// (the tool that rewrote it cut it).
+    static func relink(_ d: Database, from old: Asset, to new: Asset) throws {
+        guard new.kind == "video", let was = old.duration, let now = new.duration, abs(was - now) < 0.1 else { return }
+        try d.execute(sql: """
+            INSERT OR IGNORE INTO video_trim (assetId, start, "end", createdAt)
+            SELECT ?, start, "end", createdAt FROM video_trim WHERE assetId = ?
+            """, arguments: [new.id, old.id])
+    }
+
     public func trim(id: String) throws -> (start: Double, end: Double)? {
         try db.writer.read { d in
             try Row.fetchOne(d, sql: "SELECT start, \"end\" FROM video_trim WHERE assetId = ?", arguments: [id]).map { ($0["start"], $0["end"]) }

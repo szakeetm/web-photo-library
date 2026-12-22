@@ -385,6 +385,14 @@ public final class AppDatabase: Sendable {
             // once for the photos already there by HDRBackfill (without fetching anything from a remote).
             try db.execute(sql: "ALTER TABLE asset ADD COLUMN hdrChecked BOOLEAN NOT NULL DEFAULT 0")
         }
+        m.registerMigration("v30-live-analysis-retry") { db in
+            // A clip that couldn't be fetched (drive or remote away) was stored as unreadable, and so counted
+            // as an Object: those are analysed again.
+            for id in try String.fetchAll(db, sql: "SELECT assetId FROM live_analysis WHERE failed = 1") {
+                try ChangeLog.record(db, entity: "asset", id: id, op: "upsert")
+            }
+            try db.execute(sql: "DELETE FROM live_analysis WHERE failed = 1")
+        }
         return m
     }
 }

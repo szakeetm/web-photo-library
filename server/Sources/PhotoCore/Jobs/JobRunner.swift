@@ -422,6 +422,12 @@ public final class JobRunner: @unchecked Sendable {
 
     /// Clips per run of the Live Photo analysis; then it queues itself again behind other jobs.
     static let liveBatch = 1200
+    /// This many clips in a row that can't be had: their source is taken to be away (a drive not
+    /// connected, a remote not reachable) and left out until the next time Live Photos are analysed.
+    static let liveSourceAwayAfter = 5
+    /// What this pass over the pending clips (one or more jobs) leaves out: clips that couldn't be had,
+    /// and sources that are away. Only used by the running job.
+    private var liveLeftOut = (clips: Set<String>(), roots: Set<String>())
     /// Clips fetched from remote sources in one go (like a scan's batches: 400 files, 32 transfers);
     /// the next chunk downloads while this one is analysed.
     static let liveFetchChunk = 400
@@ -430,14 +436,21 @@ public final class JobRunner: @unchecked Sendable {
     /// remote sources are fetched ahead in chunks. Progress is over all Live Photos, so it reads the
     /// same across batches. What's done is stored per photo, so a stop (turned off, restart) loses nothing.
     private func analyzeLivePhotos(id: Int64, isCancelled: @escaping @Sendable () -> Bool) throws -> String {
+        var passOver = true
+        defer { if passOver { liveLeftOut = ([], []) } }
         guard (try? settings.get(.liveAnalysisEnabled)) ?? true else { return "Live Photo analysis is turned off." }
         let catalog = CatalogService(db: db, settings: settings)
-        let all = try LiveAnalysis.pending(db)
+        let rootOf = Dictionary(uniqueKeysWithValues: try db.writer.read {
+            try Row.fetchAll($0, sql: "SELECT assetId, root FROM motion").map { ($0["assetId"] as String, $0["root"] as String) }
+        })
+        func leftOut(_ id: String) -> Bool { liveLeftOut.clips.contains(id) || rootOf[id].map(liveLeftOut.roots.contains) ?? true }
+        let all = try LiveAnalysis.pending(db).filter { !leftOut($0) }
         let ids = Array(all.prefix(Self.liveBatch))
         let (done0, total) = try LiveAnalysis.counts(db)
         let report = progressReporter(id, phase: "live")
         report(done0, total)
-        var done = 0, failed = 0
+        var done = 0, failed = 0, notHad = 0
+        var missesInARow: [String: Int] = [:]
         let chunks = stride(from: 0, to: ids.count, by: Self.liveFetchChunk).map { Array(ids[$0..<min($0 + Self.liveFetchChunk, ids.count)]) }
         // clips on remote sources: a chunk fetched together (parallel transfers, skipping those already
         // here), in the background, so the next chunk downloads while this one is analysed
@@ -445,7 +458,7 @@ public final class JobRunner: @unchecked Sendable {
         func fetch(_ chunk: [String]) -> DispatchGroup {
             let g = DispatchGroup()
             let remote = (try? db.writer.read { try MotionRow.filter(keys: chunk).fetchAll($0) })?
-                .filter { RemoteSources.isRemote($0.root) }.map(\.assetId) ?? []
+                .filter { RemoteSources.isRemote($0.root) && !liveLeftOut.roots.contains($0.root) }.map(\.assetId) ?? []
             guard !remote.isEmpty else { return g }
             fetchQueue.async(group: g) { catalog.originals.prefetch(ids: [], motionIds: remote, isCancelled: isCancelled) }
             return g
@@ -462,27 +475,38 @@ public final class JobRunner: @unchecked Sendable {
             next = i + 1 < chunks.count ? fetch(chunks[i + 1]) : nil
             for assetId in chunk {
                 if isCancelled() { break }
+                if leftOut(assetId) { notHad += 1; continue }
                 InteractiveWork.yield()
                 autoreleasepool {
-                    var findings: LiveAnalysis.Findings?
-                    if let clip = try? catalog.originals.motion(id: assetId) { findings = try? LiveAnalysis.analyze(clip: clip) }
-                    // unreadable or unreachable: stored as failed (counted done) so it isn't retried forever;
-                    // a clip that can't be fetched now is tried again by the next version bump only
+                    let root = rootOf[assetId] ?? ""
+                    guard let clip = (try? catalog.originals.motion(id: assetId)) ?? nil else {
+                        // not there now: nothing is stored, so it stays pending for a later pass
+                        notHad += 1
+                        liveLeftOut.clips.insert(assetId)
+                        missesInARow[root, default: 0] += 1
+                        if missesInARow[root]! >= Self.liveSourceAwayAfter { liveLeftOut.roots.insert(root) }
+                        return
+                    }
+                    missesInARow[root] = 0
+                    let findings = try? LiveAnalysis.analyze(clip: clip)
+                    // unreadable: stored as failed (counted done) so it isn't retried forever
                     if findings == nil { failed += 1 }
                     try? db.writer.write { try LiveAnalysis.store($0, assetId: assetId, findings: findings) }
+                    done += 1
                 }
-                done += 1
                 report(min(total, done0 + done), total)
             }
         }
         if isCancelled() { throw ScanError.cancelled }
-        let left = all.count - done
+        let left = all.dropFirst(ids.count).filter { !leftOut($0) }.count
         if left > 0 {
             // the rest after whatever else is waiting (a scan, faces…)
-            DispatchQueue.global(qos: .utility).async { [weak self] in self?.enqueueLiveAnalysisIfNeeded() }
+            passOver = false
+            if !active().contains(where: { $0.kind == JobKind.liveAnalysis.rawValue && $0.state == "queued" }) { enqueue(.liveAnalysis) }
         }
         var msg = "\(done) Live Photo\(done == 1 ? "" : "s") analysed"
         if failed > 0 { msg += ", \(failed) clip\(failed == 1 ? "" : "s") couldn't be read" }
+        if notHad > 0 { msg += ", \(notHad) not available now (tried again after the next scan)" }
         if left > 0 { msg += "; \(left) to go (continues after other jobs)" }
         return msg
     }
