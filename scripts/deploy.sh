@@ -25,6 +25,8 @@ APP_ID=local.photoserver.app
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 fail() { echo "$*" >&2; exit 1; }
 
+command -v python3 >/dev/null || fail "python3 is required to start the server in its own session."
+
 step "Fetching"
 if ! git -C "$REPO" fetch --quiet origin; then
 	# offline: a local ref still deploys; origin/… would be stale, so say so
@@ -111,7 +113,9 @@ rm -rf "$DEPLOY_DIR/web/build.old"
 mv "$DEPLOY_DIR/web/build.next" "$DEPLOY_DIR/web/build"
 rm -rf "$DEPLOY_DIR/web/build.old"
 mkdir -p "$(dirname "$LOG")"
-PORT=$PORT nohup "$DEPLOY_DIR/server/.build/release/PhotoServer" >>"$LOG" 2>&1 </dev/null &
+# A separate session keeps the server alive after the invoking command session exits.
+PORT=$PORT nohup python3 -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' \
+	"$DEPLOY_DIR/server/.build/release/PhotoServer" >>"$LOG" 2>&1 </dev/null &
 disown
 
 for _ in $(seq 1 150); do
