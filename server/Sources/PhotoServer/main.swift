@@ -32,7 +32,7 @@ if !services.dataLocationMissing {
 let shutdownSignals = [SIGTERM, SIGINT].map { sig in
     signal(sig, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: sig, queue: .global())
-    source.setEventHandler { RcloneProcesses.terminateAll() }
+    source.setEventHandler { @Sendable in RcloneProcesses.terminateAll() }
     source.resume()
     return source
 }
