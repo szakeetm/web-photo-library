@@ -19,6 +19,8 @@
 	let el: HTMLDivElement;
 	let map: maplibregl.Map | undefined;
 	let failed = $state(false);
+	let locationError = $state('');
+	let locatedUser = false;
 	const markers = new Map<string, maplibregl.Marker>();
 	let focusMarker: maplibregl.Marker | undefined;
 
@@ -193,6 +195,18 @@
 		};
 		el.addEventListener('wheel', onWheel, { capture: true, passive: false });
 		map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+		const geolocate = new maplibregl.GeolocateControl({
+			positionOptions: { enableHighAccuracy: true, timeout: 10000 },
+			fitBoundsOptions: { maxZoom: 15 },
+			showUserLocation: true
+		});
+		geolocate.on('geolocate', () => { locatedUser = true; locationError = ''; });
+		geolocate.on('error', (event) => {
+			locationError = event.code === 1
+				? 'Location permission denied. Allow location access in your browser settings and try again.'
+				: 'Could not find your location. Please try again.';
+		});
+		map.addControl(geolocate, 'top-right');
 		// (not 'load': that waits for every tile on screen, so one that hangs kept all photos off the map)
 		map.once('style.load', () => {
 			const data = geojson(located);
@@ -247,7 +261,7 @@
 					'heatmap-opacity': 0.8
 				}
 			});
-			if (!saved && !focus && located.length) {
+			if (!saved && !focus && !locatedUser && located.length) {
 				const b = new maplibregl.LngLatBounds();
 				for (const a of located) b.extend([a.loc![1], a.loc![0]]);
 				map!.fitBounds(b, { padding: { top: 80, bottom: 70, left: 70, right: 80 }, maxZoom: 12, duration: 0 });
@@ -335,6 +349,7 @@
 		{#if failed}<p class="fallback muted">The map can't be shown in this browser.</p>{/if}
 	</div>
 	{#if !failed}
+		{#if locationError}<p class="location-error" role="alert">{locationError}</p>{/if}
 		<div class="mode" role="radiogroup" aria-label="Map shows">
 			<button role="radio" aria-checked={mode === 'photos'} class:on={mode === 'photos'} onclick={() => (mode = 'photos')}>Photos</button>
 			<button role="radio" aria-checked={mode === 'heat'} class:on={mode === 'heat'} onclick={() => (mode = 'heat')}>Heatmap</button>
@@ -351,6 +366,20 @@
 	.fallback {
 		text-align: center;
 		padding-top: 30vh;
+	}
+	.location-error {
+		position: absolute;
+		top: 50px;
+		left: 10px;
+		right: 55px;
+		z-index: 2;
+		width: fit-content;
+		margin: 0;
+		padding: 8px 12px;
+		border-radius: 8px;
+		background: var(--bg-elevated);
+		box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
+		font-size: 13px;
 	}
 	/* Floats over the map's top-left corner (zoom buttons are top-right), above MapLibre's canvas. */
 	.mode {

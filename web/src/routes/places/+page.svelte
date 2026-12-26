@@ -46,10 +46,10 @@
 	{/snippet}
 </TitleBar>
 
-{#if app.loaded && located.length === 0}
-	<p class="empty muted">None of your photos has a location yet. Photos taken with location services on appear here.</p>
-{:else if view === 'map'}
+{#if view === 'map'}
 	<div class="mapwrap"><PhotoMap assets={app.assets} onOpen={open} {focus} /></div>
+{:else if app.loaded && located.length === 0}
+	<p class="empty muted">None of your photos has a location yet. Photos taken with location services on appear here.</p>
 {:else}
 	{#each groups as g (g.cc)}
 		<section>
